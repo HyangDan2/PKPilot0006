@@ -867,10 +867,20 @@ html[data-landscape="on"] .screen-overlay {
 }
 html[data-landscape="on"] .overlay-card { width: min(100%, 380px); padding: 12px 16px; gap: 6px; }
 html[data-landscape="on"] .toast {
-  /* under the mini bar instead of on top of it */
-  top: calc(max(10px, env(safe-area-inset-top)) + 54px); bottom: auto;
+  /* the mini bar and the pause/idle card own the top strip, and the screen is
+     the whole viewport: dock the toast at the bottom edge, between the two pad
+     clusters, so it never covers the card, the mini bar or a control */
+  top: auto; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 4px);
+  max-width: min(32vw, 280px);
+  padding: 8px 12px; border-radius: 14px;
+  transform: translate(-50%, -10px);
 }
+html[data-landscape="on"] .toast.is-on { transform: translate(-50%, 0); }
 html[data-landscape="on"] .capture-flag { bottom: auto; top: calc(max(8px, env(safe-area-inset-top)) + 52px); }
+/* with the pause card up, its title owns the top of the screen and already
+   says the game is paused: the small capture flag steps back instead of
+   printing over the card title */
+html[data-landscape="on"]:not([data-player="running"]) .capture-flag { display: none; }
 
 html[data-landscape="on"] .pad {
   position: fixed; z-index: 25; left: 0; right: 0; bottom: 0;
@@ -1105,7 +1115,11 @@ html[data-landscape="on"] .hd2-theme-toggle { display: none; }
   .keydialog-row { padding: 6px 4px; gap: 8px; }
   .keyslot { min-width: 38px; height: 32px; font-size: 10.5px; }
   .site-footer { flex-direction: column; align-items: flex-start; gap: 6px; padding-bottom: 34px; }
-  .toast { white-space: normal; top: calc(62px + env(safe-area-inset-top)); bottom: auto; }
+  /* a phone toast docked over the site header instead of the game screen:
+     the header is chrome, the picture underneath is what the player is
+     watching */
+  .toast { white-space: normal; top: calc(max(6px, env(safe-area-inset-top)) + 2px); bottom: auto; transform: translate(-50%, -10px); }
+  .toast.is-on { transform: translate(-50%, 0); }
   .adhd { display: none; }
 }
 
@@ -1118,6 +1132,20 @@ html[data-landscape="on"] .hd2-theme-toggle { display: none; }
   .pad-keys { max-width: none; grid-template-columns: repeat(3, minmax(44px, 1fr)); }
   .pad-extra .pad-key span { display: none; }
   .card-blurb { display: none; }
+}
+
+/* short phone viewports (Safari in a tab: 390×664): the whole pad must fit under
+   the screen without scrolling. The chrome and pad tighten a few pixels and the
+   screen yields the rest of the height — 390×844 never reaches this block. */
+@media (max-width: 720px) and (max-height: 700px) {
+  .player { padding-top: 4px; }
+  .player-head { margin-bottom: 6px; }
+  .player-head h1 { font-size: 16px; }
+  .screen { max-height: max(180px, calc(100dvh - 416px)); }
+  .control-bar { gap: 6px; padding: 6px 10px; }
+  .pad { margin-top: 6px; padding: 6px 10px 8px; }
+  .pad-head { margin-bottom: 4px; }
+  .dpad { grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(3, 44px); gap: 4px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
