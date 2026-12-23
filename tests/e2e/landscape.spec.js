@@ -89,7 +89,7 @@ test.describe('landscape shell', () => {
     expect(padKeysVisible).toBe(false);
   });
 
-  test('a toast sits under the mini bar, never on top of it', async ({ page }) => {
+  test('a toast docks at the bottom edge, never on top of the mini bar', async ({ page }) => {
     await installEngine(page);
     await page.goto('/');
     await waitReady(page);

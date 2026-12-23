@@ -346,14 +346,19 @@ export class PlayerView {
     if (this.el.padToggleLabel) this.el.padToggleLabel.textContent = hidden ? '패드 꺼짐' : '패드';
   }
 
-  toast(message, tone = 'info') {
+  /** True while the idle / booting / error / paused card covers the screen. */
+  overlayVisible() {
+    return !!(this.el.overlay && !this.el.overlay.hidden);
+  }
+
+  toast(message, tone = 'info', duration = 2600) {
     const el = this.el.toast;
     if (!el) return;
     el.textContent = message;
     el.dataset.tone = tone;
     el.classList.add('is-on');
     clearTimeout(this.toastTimer);
-    this.toastTimer = setTimeout(() => el.classList.remove('is-on'), 2600);
+    this.toastTimer = setTimeout(() => el.classList.remove('is-on'), duration);
   }
 
   focusPrimary() {

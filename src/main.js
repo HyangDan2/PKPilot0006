@@ -307,7 +307,9 @@ function handleSessionEvent(event) {
       view.focusStage();
       if (target) saveLast(target.id);
       const ms = app.bootStartedAt ? Math.round((Date.now() - app.bootStartedAt) / 100) / 10 : null;
-      view.toast(`${target.name} 부팅 완료${ms ? ` · ${ms}s` : ''} — 바로 플레이하세요`);
+      // short confirmation only: the toast is docked over the header (portrait)
+      // or the bottom edge (landscape) and fades quickly so play is not blocked
+      view.toast(`${target.name} 부팅 완료${ms ? ` · ${ms}s` : ''}`, 'info', 1800);
       break;
     }
     case 'error': {
@@ -392,7 +394,10 @@ function pauseGame() {
   }
   input.block('paused'); // releases every held key and keeps new ones off the emulator
   view.setPhase('paused');
-  view.toast('일시정지 — 계속하기를 누르면 이어서 플레이합니다');
+  // the pause card that just went up already says “계속하기를 누르면 이어서
+  // 플레이합니다” — a second toast repeated the sentence and, in landscape,
+  // sat on top of the card title, so it is only used when no card is shown
+  if (!view.overlayVisible()) view.toast('일시정지 — 계속하기를 누르면 이어서 플레이합니다');
   return true;
 }
 
