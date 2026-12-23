@@ -62,6 +62,96 @@ test.describe('A · pause, resume and stop', () => {
     expect((await stub(page)).stops).toBe(1);
   });
 
+  test('stays paused after the tab is hidden and shown again (no silent resume, M-1)', async ({ page }) => {
+    await installEngine(page);
+    await page.goto('/');
+    await waitReady(page);
+    await bootGame(page, 'digger');
+
+    expect(await page.evaluate(() => window.__pkpilot.pause())).toBe(true);
+    let events = await stub(page);
+    expect(events.pausedProps).toEqual([true]); // js-dos' own pause state is synced
+    expect(events.pauses).toBe(1);
+    expect(events.resumes).toBe(0);
+
+    // document hidden → visible, exactly what js-dos' usePause effect watches
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    events = await stub(page);
+    expect(events.pausedState).toBe(true);
+    expect(events.resumes).toBe(0); // the round trip must not resume the game
+    expect(events.pauses).toBeGreaterThanOrEqual(2);
+
+    // the UI and the input gate stay paused, and no key leaks to the engine
+    const snap = await snapshot(page);
+    expect(snap).toMatchObject({ phase: 'paused', paused: true });
+    expect(snap.input.blocked).toBe(true);
+    const before = events.keys.length;
+    const winBefore = events.windowKeys.length;
+    await page.keyboard.press('ArrowUp');
+    events = await stub(page);
+    expect(events.keys.length).toBe(before);
+    expect(events.windowKeys.length).toBe(winBefore);
+
+    // the user's own resume still works after the round trip
+    expect(await page.evaluate(() => window.__pkpilot.resume())).toBe(true);
+    events = await stub(page);
+    expect(events.pausedProps).toEqual([true, false]);
+    expect(events.resumes).toBe(1);
+    expect((await snapshot(page)).phase).toBe('running');
+    await page.keyboard.press('ArrowUp');
+    expect((await stub(page)).keys.length).toBeGreaterThan(before);
+  });
+
+  test('while paused the page keeps its keyboard and js-dos never sees a key (m-1)', async ({ page }) => {
+    await installEngine(page);
+    await page.goto('/');
+    await waitReady(page);
+    await bootGame(page, 'digger');
+    expect(await page.evaluate(() => window.__pkpilot.pause())).toBe(true);
+
+    // a document key listener receives keys while paused
+    await page.evaluate(() => {
+      window.__docKeys = [];
+      document.addEventListener('keydown', (event) => window.__docKeys.push(event.code));
+    });
+    const before = await stub(page);
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('q');
+    expect(await page.evaluate(() => window.__docKeys)).toEqual(['ArrowUp', 'KeyQ']);
+    let events = await stub(page);
+    expect(events.keys.length).toBe(before.keys.length);       // input gate stays closed
+    expect(events.windowKeys.length).toBe(before.windowKeys.length); // js-dos' window listener sees nothing
+
+    // the file drop zone still opens the picker with Enter/Space while paused
+    await page.evaluate(() => {
+      window.__picks = 0;
+      document.getElementById('fileInput').click = () => { window.__picks += 1; };
+    });
+    await page.focus('#dropZone');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Space');
+    expect(await page.evaluate(() => window.__picks)).toBe(2);
+    events = await stub(page);
+    expect(events.windowKeys.length).toBe(before.windowKeys.length);
+
+    // Esc closes the portal menu while paused
+    await page.click('#portalMenuBtn');
+    await expect(page.locator('#portalMenuDropdown')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#portalMenuDropdown')).toBeHidden();
+    events = await stub(page);
+    expect(events.windowKeys.length).toBe(before.windowKeys.length);
+    expect((await snapshot(page)).phase).toBe('paused');
+  });
+
   test('the overlay button resumes a paused game instead of rebooting it', async ({ page }) => {
     await installEngine(page);
     await page.goto('/');

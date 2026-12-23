@@ -58,8 +58,11 @@ export class KeyboardInput {
     this.target = target;
     this.doc = doc;
     this.attached = false;
+    /** events that must not reach js-dos' window listener, stopped on document */
+    this.toSwallow = new WeakSet();
     this.onDown = this.onDown.bind(this);
     this.onUp = this.onUp.bind(this);
+    this.onBubble = this.onBubble.bind(this);
     this.onBlur = this.onBlur.bind(this);
     this.onVisibility = this.onVisibility.bind(this);
   }
@@ -111,14 +114,31 @@ export class KeyboardInput {
     return true;
   }
 
-  /** Keep a key away from js-dos' own window listener without touching the
-   *  page default. Text fields are left alone (js-dos ignores them), and the
-   *  settings dialog's key-binding listener receives its keys untouched. */
+  /** Queue a key that must stay away from js-dos' own window listener without
+   *  touching the page default or the page's own handlers. js-dos listens for
+   *  keydown/keyup on window in the bubble phase (dos-runtime.tsx: keyboard(window, …)),
+   *  so the event is stopped on document right before it would reach window —
+   *  stopping it here, at window capture, would also cut off document and
+   *  element handlers (file drop zone Enter/Space, menu Esc, dialogs).
+   *  Text fields are left alone (js-dos ignores them), and the settings dialog's
+   *  key-binding listener receives its keys untouched. */
   swallowForEmulator(event) {
-    if (!this.isCapturing()) return;
-    if (this.handingOff()) return;
-    if (this.isEditable(event.target)) return;
+    if (!this.isCapturing()) return false;
+    if (this.handingOff()) return false;
+    if (this.isEditable(event.target)) return false;
+    this.toSwallow.add(event);
+    return true;
+  }
+
+  /** Document bubble guard: runs after every page handler and stops the event
+   *  just before js-dos' window listener. Other document listeners still run —
+   *  stopPropagation only ends propagation to the next node (window). */
+  onBubble(event) {
+    if (!event || event.__pkpilot) return false;
+    if (!this.toSwallow.has(event)) return false;
+    this.toSwallow.delete(event);
     if (typeof event.stopPropagation === 'function') event.stopPropagation();
+    return true;
   }
 
   onDown(event) {
@@ -127,7 +147,8 @@ export class KeyboardInput {
       // A key the page owns (dialog, control) or any key while the capture gate
       // is closed (settings, pause) must stay away from js-dos' own window
       // listener: it would otherwise deliver the key straight to the emulator.
-      // Only stopPropagation — the page default still runs.
+      // Queue it for the document guard — the page still gets the event, and
+      // its default (Tab, Enter on a button, typing) still runs.
       this.swallowForEmulator(event);
       return false;
     }
@@ -149,7 +170,13 @@ export class KeyboardInput {
   onUp(event) {
     if (!event || event.__pkpilot) return false;
     const code = this.resolve(event.code);
-    if (!code) return false;
+    if (!code) {
+      // an unbound key the running emulator receives from its own listener
+      // still needs its keyup; while the gate is closed (paused / dialog) it
+      // must not leak to js-dos either
+      if (!this.claims(event)) this.swallowForEmulator(event);
+      return false;
+    }
     const sourceId = this.sourceIdFor(event.code);
     // only lift what this physical key actually holds: a keyup that belongs to
     // a text field or to another control must not be swallowed
@@ -179,7 +206,13 @@ export class KeyboardInput {
     this.target.addEventListener('keyup', this.onUp, true);
     this.target.addEventListener('blur', this.onBlur);
     this.target.addEventListener('pagehide', this.onBlur);
-    if (this.doc) this.doc.addEventListener('visibilitychange', this.onVisibility);
+    if (this.doc) {
+      // bubble phase, after the page's own document/element handlers and just
+      // before the event would bubble on to js-dos' window listener
+      this.doc.addEventListener('keydown', this.onBubble);
+      this.doc.addEventListener('keyup', this.onBubble);
+      this.doc.addEventListener('visibilitychange', this.onVisibility);
+    }
     this.attached = true;
     return this;
   }
@@ -190,7 +223,11 @@ export class KeyboardInput {
     this.target.removeEventListener('keyup', this.onUp, true);
     this.target.removeEventListener('blur', this.onBlur);
     this.target.removeEventListener('pagehide', this.onBlur);
-    if (this.doc) this.doc.removeEventListener('visibilitychange', this.onVisibility);
+    if (this.doc) {
+      this.doc.removeEventListener('keydown', this.onBubble);
+      this.doc.removeEventListener('keyup', this.onBubble);
+      this.doc.removeEventListener('visibilitychange', this.onVisibility);
+    }
     this.attached = false;
     return this;
   }

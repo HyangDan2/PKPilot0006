@@ -3,7 +3,7 @@
    a WASM emulator. `window.__stub` records what the app sent to the emulator. */
 
 export const STUB_SOURCE = `
-window.__stub = { boots: [], keys: [], stops: 0, volumes: [], doubleStops: 0, bootsAt: [], log: [], canvasesAtBoot: [], pauses: 0, resumes: 0, pausedProps: [], mouseCaptures: [], mouseMotions: [], mouseButtons: [] };
+window.__stub = { boots: [], keys: [], stops: 0, volumes: [], doubleStops: 0, bootsAt: [], log: [], canvasesAtBoot: [], pauses: 0, resumes: 0, pausedProps: [], pausedState: false, windowKeys: [], mouseCaptures: [], mouseMotions: [], mouseButtons: [] };
 window.Dos = function (target, options) {
   const cfg = window.__PK6_STUB__ || {};
   const state = window.__stub;
@@ -32,6 +32,21 @@ window.Dos = function (target, options) {
   target.appendChild(canvas);
 
   let stopped = false;
+  let ci = null;
+  let dosPaused = false;
+  // js-dos 8.5.4 keeps its pause state in props.setPaused and re-decides
+  // ci.pause()/ci.resume() whenever that state or document visibility changes
+  // (usePause effect on [paused, documentHidden, runInBackground, ci]).
+  const applyPause = () => {
+    if (!ci || stopped) return;
+    if (dosPaused || document.hidden) ci.pause(); else ci.resume();
+  };
+  const onVisibility = () => applyPause();
+  document.addEventListener('visibilitychange', onVisibility);
+  // js-dos' own keyboard listener lives on window in the bubble phase
+  const onWindowKey = (event) => { state.windowKeys.push([event.type, event.code]); };
+  window.addEventListener('keydown', onWindowKey);
+  window.addEventListener('keyup', onWindowKey);
   const props = {
     stop: async () => {
       if (stopped) { state.doubleStops += 1; return; }
@@ -39,11 +54,20 @@ window.Dos = function (target, options) {
       state.stops += 1;
       state.log.push({ t: 'stop-start', url: String(options.url) });
       if (cfg.stopDelay) await new Promise((resolve) => setTimeout(resolve, cfg.stopDelay));
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('keydown', onWindowKey);
+      window.removeEventListener('keyup', onWindowKey);
+      ci = null;
       canvas.remove();
       state.log.push({ t: 'stop-end', url: String(options.url) });
     },
     setVolume: (value) => { state.volumes.push(value); state.lastVolume = value; },
-    setPaused: (value) => { state.pausedProps.push(value); },
+    setPaused: (value) => {
+      state.pausedProps.push(value);
+      dosPaused = !!value;
+      state.pausedState = dosPaused;
+      applyPause();
+    },
     setMouseCapture: (value) => { state.mouseCaptures.push(value); },
     exit: async () => {},
   };
@@ -57,7 +81,7 @@ window.Dos = function (target, options) {
         canvas.remove();
       }
       options.onEvent('emu-ready');
-      options.onEvent('ci-ready', {
+      ci = {
         sendKeyEvent: (code, down) => state.keys.push([code, down]),
         pause: () => { state.pauses += 1; },
         resume: () => { state.resumes += 1; },
@@ -65,7 +89,8 @@ window.Dos = function (target, options) {
         sendMouseRelativeMotion: (x, y) => state.mouseMotions.push(['relative', x, y]),
         sendMouseButton: (button, pressed) => state.mouseButtons.push([button, pressed]),
         sendMouseSync: () => {},
-      });
+      };
+      options.onEvent('ci-ready', ci);
     }, cfg.ciDelay ?? 150);
   }
   return props;
