@@ -204,10 +204,12 @@ test.describe('A · optional control wiring (B markup contract)', () => {
     await page.route((url) => url.pathname === '/' || url.pathname === '', async (route) => {
       const response = await route.fetch();
       const html = await response.text();
+      // B's markup already provides these ids on the integrated page; only a
+      // page without them gets the fallback buttons (never duplicate ids)
       const extra = '<div class="a-contract-controls">'
-        + '<button id="pauseBtn" type="button"><span id="pauseLabel">일시정지</span></button>'
-        + '<button id="stopBtn" type="button">중지</button>'
-        + '<button id="mouseCaptureBtn" type="button">마우스 캡처</button>'
+        + (html.includes('id="pauseBtn"') ? '' : '<button id="pauseBtn" type="button"><span id="pauseLabel">일시정지</span></button>')
+        + (html.includes('id="stopBtn"') ? '' : '<button id="stopBtn" type="button">중지</button>')
+        + (html.includes('id="mouseCaptureBtn"') ? '' : '<button id="mouseCaptureBtn" type="button">마우스 캡처</button>')
         + '</div>';
       await route.fulfill({ response, body: html.replace('</body>', `${extra}</body>`) });
     });

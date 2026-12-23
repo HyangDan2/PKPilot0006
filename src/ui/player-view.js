@@ -232,8 +232,13 @@ export class PlayerView {
     if (this.el.miniPause) {
       this.el.miniPause.disabled = !canControl;
       this.el.miniPause.setAttribute('aria-pressed', String(paused));
-      this.el.miniPause.textContent = paused ? '▶' : '❚❚';
+      // B's mini bar draws SVG icons; swap the <use> target instead of
+      // replacing the button's text content (which would wipe the icon)
+      const icon = this.el.miniPause.querySelector('use');
+      if (icon) icon.setAttribute('href', paused ? '#i-play' : '#i-pause');
+      else this.el.miniPause.textContent = paused ? '▶' : '❚❚';
       this.el.miniPause.setAttribute('aria-label', paused ? '계속하기' : '일시정지');
+      this.el.miniPause.title = paused ? '계속하기' : '일시정지';
     }
     if (this.el.miniStop) this.el.miniStop.disabled = !canControl;
     if (this.el.mouseCapture) {
