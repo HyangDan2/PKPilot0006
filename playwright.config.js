@@ -28,7 +28,7 @@ export default defineConfig({
       // WebKit (real iOS Safari) needs system libraries this sandbox does not
       // have, so the mobile pass is Chromium with the iPhone 13 profile
       name: 'mobile',
-      testMatch: ['**/mobile.spec.js', '**/landscape.spec.js', '**/qa-v2.spec.js', '**/player.spec.js'],
+      testMatch: ['**/mobile.spec.js', '**/landscape.spec.js', '**/qa-v2.spec.js', '**/player.spec.js', '**/input-a.spec.js'],
       use: { ...devices['iPhone 13'], browserName: 'chromium' },
     },
   ],

@@ -270,3 +270,27 @@ describe('SessionManager teardown serialization', () => {
     expect(peak).toBe(1);
   });
 });
+
+describe('SessionManager pause and resume', () => {
+  it('delegates pause/resume to the current runtime and clears on a new boot', async () => {
+    const { session, runtimes } = makeSession();
+    await session.boot(target('digger'));
+    const runtime = runtimes[0];
+    const calls = [];
+    runtime.pause = () => { calls.push('pause'); runtime.paused = true; return true; };
+    runtime.resume = () => { calls.push('resume'); runtime.paused = false; return true; };
+
+    expect(session.paused).toBe(false);
+    expect(session.pause()).toBe(true);
+    expect(session.paused).toBe(true);
+    expect(session.snapshot().paused).toBe(true);
+    expect(session.resume()).toBe(true);
+    expect(session.paused).toBe(false);
+    expect(calls).toEqual(['pause', 'resume']);
+
+    await session.stop('test');
+    expect(session.paused).toBe(false);
+    expect(session.pause()).toBe(false); // nothing running
+    expect(session.resume()).toBe(false);
+  });
+});
