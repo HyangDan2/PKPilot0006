@@ -99,10 +99,16 @@ export const canSend = (code) => typeof code === 'string' && !!KBD[code] && !!KE
    arrow driven. */
 export const PROFILES = Object.freeze({
   arrows: {
+    id: 'arrows',
+    label: '방향키 조작',
+    padHint: '가상 게임패드 · 방향 이동 · A Enter · B Space · C 사격',
     pad: { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' },
     move: { forward: 'ArrowUp', back: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' },
   },
   doom: {
+    id: 'doom',
+    label: 'DOOM 조작 (W/S 이동 · ←→ 회전 · Ctrl 사격)',
+    padHint: '가상 게임패드 · ▲▼ 이동 · ◀▶ 회전 · Alt 옆걸음',
     pad: {
       up: ['KeyW', 'ArrowUp'],
       down: ['KeyS', 'ArrowDown'],
@@ -112,6 +118,15 @@ export const PROFILES = Object.freeze({
     move: { forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD' },
   },
 });
+
+/* The game metadata decides the profile (only DOOM ships its own DEFAULT.CFG). */
+export function profileFor(target) {
+  return target && target.pad === 'doom' ? 'doom' : 'arrows';
+}
+
+export function profileMeta(profile) {
+  return PROFILES[profile] || PROFILES.arrows;
+}
 
 export const DIRECTION = Object.freeze({
   ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',

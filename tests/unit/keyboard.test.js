@@ -146,13 +146,21 @@ describe('KeyboardInput capture policy', () => {
     expect(sent).toEqual([]);
   });
 
-  it('stays quiet while the capture gate is closed', () => {
+  it('stays quiet while the capture gate is closed, and blocks js-dos only on document bubble', () => {
     const { keyboard, manager, sent } = makeKeyboard();
     manager.block('settings');
-    const event = key('keydown', 'ArrowUp', node());
+    let stopped = false;
+    const event = key('keydown', 'ArrowUp', node(), { stopPropagation: () => { stopped = true; } });
     expect(keyboard.onDown(event)).toBe(false);
     expect(sent).toEqual([]);
     expect(manager.stats.blockedPresses).toBe(0); // nothing even reached the manager
+    expect(event.defaultPrevented).toBe(false);   // the page default still runs
+    // window capture must NOT stop the event: document listeners and the
+    // focused element keep their keys while paused / in settings
+    expect(stopped).toBe(false);
+    expect(keyboard.onBubble(event)).toBe(true);  // document guard stops it before js-dos' window listener
+    expect(stopped).toBe(true);
+    expect(event.defaultPrevented).toBe(false);
   });
 
   it('keeps a control’s key away from the emulator listener but not from the page', () => {
@@ -162,7 +170,65 @@ describe('KeyboardInput capture policy', () => {
     const event = key('keydown', 'Space', button, { stopPropagation: () => { stopped = true; } });
     expect(keyboard.onDown(event)).toBe(false);
     expect(event.defaultPrevented).toBe(false); // the button still activates
-    expect(stopped).toBe(true);                 // js-dos never sees it
+    expect(stopped).toBe(false);                 // the target's own handler runs first
+    expect(keyboard.onBubble(event)).toBe(true);
+    expect(stopped).toBe(true);                  // js-dos never sees it
+  });
+
+  it('lets an unbound key through to js-dos’ own listener while a game runs', () => {
+    const { keyboard } = makeKeyboard();
+    let stopped = false;
+    const event = key('keydown', 'KeyQ', node(), { stopPropagation: () => { stopped = true; } });
+    expect(keyboard.onDown(event)).toBe(false); // not in the map: js-dos types it itself
+    expect(keyboard.onBubble(event)).toBe(false);
+    expect(stopped).toBe(false);
+  });
+
+  it('keeps an unbound key away from js-dos while the gate is closed', () => {
+    const { keyboard, manager } = makeKeyboard();
+    manager.block('paused');
+    let stopped = false;
+    const down = key('keydown', 'KeyQ', node(), { stopPropagation: () => { stopped = true; } });
+    expect(keyboard.onDown(down)).toBe(false);
+    expect(keyboard.onBubble(down)).toBe(true);
+    expect(stopped).toBe(true);
+    let upStopped = false;
+    const up = key('keyup', 'KeyQ', node(), { stopPropagation: () => { upStopped = true; } });
+    expect(keyboard.onUp(up)).toBe(false);
+    expect(keyboard.onBubble(up)).toBe(true);
+    expect(upStopped).toBe(true);
+  });
+
+  it('stops a stray keyup before js-dos when this key never pressed it', () => {
+    const { keyboard } = makeKeyboard();
+    const body = node();
+    let stopped = false;
+    const up = key('keyup', 'ArrowUp', body, { stopPropagation: () => { stopped = true; } });
+    expect(keyboard.onUp(up)).toBe(false);
+    expect(stopped).toBe(false);
+    expect(keyboard.onBubble(up)).toBe(true);
+    expect(stopped).toBe(true);
+  });
+
+  it('binds the document bubble guard on attach and removes it on detach', () => {
+    const listeners = [];
+    const doc = {
+      addEventListener: (type, fn, capture) => listeners.push([type, fn, !!capture]),
+      removeEventListener: (type, fn) => {
+        const i = listeners.findIndex(([t, f]) => t === type && f === fn);
+        if (i >= 0) listeners.splice(i, 1);
+      },
+    };
+    const target = { addEventListener: () => {}, removeEventListener: () => {} };
+    const manager = new InputManager({ send: () => {} });
+    const keyboard = new KeyboardInput({ manager, store: STORE, doc, target });
+    keyboard.attach();
+    const bubble = listeners.filter(([type, , capture]) => (type === 'keydown' || type === 'keyup') && !capture);
+    expect(bubble).toHaveLength(2);
+    expect(bubble.every(([, fn]) => fn === keyboard.onBubble)).toBe(true);
+    expect(listeners.some(([type, , capture]) => type === 'visibilitychange' && !capture)).toBe(true);
+    keyboard.detach();
+    expect(listeners).toHaveLength(0);
   });
 
   it('ignores auto-repeat for a held key', () => {
@@ -172,5 +238,52 @@ describe('KeyboardInput capture policy', () => {
     const repeated = key('keydown', 'ArrowUp', body, { repeat: true });
     expect(keyboard.onDown(repeated)).toBe(false);
     expect(sent).toEqual([['ArrowUp', true]]);
+  });
+
+  it('takes an auto-repeat as a fresh press after blur released the hold', () => {
+    const { keyboard, manager, sent } = makeKeyboard();
+    const body = node();
+    keyboard.onDown(key('keydown', 'ArrowUp', body));
+    // window blur (alt-tab / OS overlay) lifts every key the player still holds
+    keyboard.onBlur();
+    expect(manager.isHeld('ArrowUp')).toBe(false);
+
+    // the OS keeps sending repeats for the key that is still physically down
+    const repeated = key('keydown', 'ArrowUp', body, { repeat: true });
+    expect(keyboard.onDown(repeated)).toBe(true);
+    expect(manager.isHeld('ArrowUp')).toBe(true);
+    expect(sent).toEqual([['ArrowUp', true], ['ArrowUp', false], ['ArrowUp', true]]);
+
+    // a second repeat now that the key is held again is still dropped
+    expect(keyboard.onDown(key('keydown', 'ArrowUp', body, { repeat: true }))).toBe(false);
+  });
+
+  it('hands every key to the key settings dialog while it is binding a key', () => {
+    const sent = [];
+    const manager = new InputManager({ send: (code, down) => sent.push([code, down]) });
+    let listening = true;
+    const keyboard = new KeyboardInput({
+      manager,
+      store: STORE,
+      getProfile: () => 'arrows',
+      isWasdEnabled: () => true,
+      isCapturing: () => true,
+      isListening: () => listening,
+    });
+    manager.block('settings');
+    const button = node(['button'], node(['dialog']));
+    let stopped = false;
+    const event = key('keydown', 'ArrowUp', button, { stopPropagation: () => { stopped = true; } });
+    expect(keyboard.onDown(event)).toBe(false);
+    expect(event.defaultPrevented).toBe(false);
+    expect(stopped).toBe(false); // the dialog's own capture listener must still get it
+    expect(sent).toEqual([]);
+
+    listening = false; // dialog is open but not waiting for a key
+    const other = key('keydown', 'ArrowUp', node(), { stopPropagation: () => { stopped = true; } });
+    expect(keyboard.onDown(other)).toBe(false);
+    expect(stopped).toBe(false); // page handlers still get it
+    expect(keyboard.onBubble(other)).toBe(true);
+    expect(stopped).toBe(true);  // blocked gate still keeps the emulator listener out
   });
 });
