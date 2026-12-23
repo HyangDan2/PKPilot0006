@@ -214,7 +214,7 @@ describe('DosRuntime teardown snapshot', () => {
 });
 
 describe('DosRuntime pause and mouse capture (js-dos 8.5.4 API)', () => {
-  function makeRichDos({ ciPause = true, propsPause = false, mouseProp = true } = {}) {
+  function makeRichDos({ ciPause = true, propsPause = true, mouseProp = true } = {}) {
     const calls = { pause: 0, resume: 0, setPaused: [], mouse: [] };
     const Dos = (target, options) => {
       const ci = { sendKeyEvent: () => {} };
@@ -231,7 +231,7 @@ describe('DosRuntime pause and mouse capture (js-dos 8.5.4 API)', () => {
     return { Dos, calls };
   }
 
-  it('pauses and resumes through CommandInterface.pause/resume', async () => {
+  it('pauses and resumes through js-dos’ official props.setPaused first', async () => {
     const clock = makeClock();
     const { Dos, calls } = makeRichDos();
     const runtime = makeRuntime({ Dos, mount: makeMount(), clock });
@@ -239,25 +239,28 @@ describe('DosRuntime pause and mouse capture (js-dos 8.5.4 API)', () => {
     await runtime.start({ url: 'a.jsdos' });
     expect(runtime.paused).toBe(false);
     expect(runtime.pause()).toBe(true);
-    expect(runtime.pause()).toBe(true); // idempotent, no duplicate ci.pause
+    expect(runtime.pause()).toBe(true); // idempotent, no duplicate call
     expect(runtime.paused).toBe(true);
-    expect(calls.pause).toBe(1);
+    expect(calls.setPaused).toEqual([true]);
+    expect(calls.pause).toBe(0); // the state prop drives ci.pause() inside js-dos
     expect(runtime.resume()).toBe(true);
     expect(runtime.paused).toBe(false);
-    expect(calls.resume).toBe(1);
+    expect(calls.setPaused).toEqual([true, false]);
+    expect(calls.resume).toBe(0);
     await runtime.stop('test');
     expect(runtime.paused).toBe(false);
     expect(runtime.pause()).toBe(false);
   });
 
-  it('falls back to props.setPaused when the CommandInterface has no pause()', async () => {
+  it('falls back to CommandInterface.pause/resume when props.setPaused is missing', async () => {
     const clock = makeClock();
-    const { Dos, calls } = makeRichDos({ ciPause: false, propsPause: true });
+    const { Dos, calls } = makeRichDos({ ciPause: true, propsPause: false });
     const runtime = makeRuntime({ Dos, mount: makeMount(), clock });
     await runtime.start({ url: 'a.jsdos' });
     expect(runtime.pause()).toBe(true);
     expect(runtime.resume()).toBe(true);
-    expect(calls.setPaused).toEqual([true, false]);
+    expect(calls.pause).toBe(1);
+    expect(calls.resume).toBe(1);
   });
 
   it('reports false when this build supports neither pause path', async () => {
@@ -288,5 +291,122 @@ describe('DosRuntime pause and mouse capture (js-dos 8.5.4 API)', () => {
     await withoutProp.start({ url: 'b.jsdos' });
     expect(withoutProp.setMouseCapture(true)).toBe(false);
     expect(withoutProp.mouseCapture).toBe(false);
+  });
+});
+
+describe('DosRuntime pause stays in sync through tab switches (M-1)', () => {
+  /* Mirrors js-dos 8.5.4: props.setPaused() writes the store's `paused`, and its
+     usePause effect calls ci.pause()/ci.resume() from
+     [paused, documentHidden, runInBackground, ci] — so a hidden→visible round
+     trip re-runs the decision. (dos-runtime.tsx usePause) */
+  function makeJsDos({ runInBackground = false } = {}) {
+    const calls = { pause: 0, resume: 0, setPaused: [], stop: 0 };
+    const listeners = new Set();
+    const doc = {
+      hidden: false,
+      addEventListener(type, fn) { if (type === 'visibilitychange') listeners.add(fn); },
+      removeEventListener(type, fn) { if (type === 'visibilitychange') listeners.delete(fn); },
+      setHidden(value) {
+        this.hidden = !!value;
+        for (const fn of Array.from(listeners)) fn();
+      },
+    };
+    let ci = null;
+    let stopped = false;
+    const store = { paused: false };
+    const decide = () => {
+      if (!ci || stopped) return;
+      if (store.paused || (doc.hidden && !runInBackground)) calls.pause += 1;
+      else calls.resume += 1;
+    };
+    const Dos = (target, options) => {
+      ci = {
+        sendKeyEvent: () => {},
+        pause: () => { calls.pause += 1; },
+        resume: () => { calls.resume += 1; },
+      };
+      doc.addEventListener('visibilitychange', decide);
+      options.onEvent('ci-ready', ci);
+      return {
+        stop: async () => {
+          calls.stop += 1;
+          stopped = true;
+          doc.removeEventListener('visibilitychange', decide);
+        },
+        setVolume: () => {},
+        setPaused: (value) => {
+          calls.setPaused.push(value);
+          store.paused = !!value;
+          decide();
+        },
+      };
+    };
+    return { Dos, calls, doc, store };
+  }
+
+  it('keeps the game paused after a document hidden→visible round trip (resume 0)', async () => {
+    const clock = makeClock();
+    const { Dos, calls, doc, store } = makeJsDos();
+    const runtime = makeRuntime({ Dos, mount: makeMount(), clock });
+    await runtime.start({ url: 'a.jsdos' });
+
+    expect(runtime.pause()).toBe(true);
+    expect(calls.setPaused).toEqual([true]); // js-dos' own state, not only ci.pause()
+    expect(calls.pause).toBe(1);
+    expect(calls.resume).toBe(0);
+
+    doc.setHidden(true);  // tab hidden
+    doc.setHidden(false); // tab visible again: js-dos re-runs its pause decision
+    expect(store.paused).toBe(true);
+    expect(calls.resume).toBe(0); // must not resume behind the pause overlay
+    expect(calls.pause).toBeGreaterThanOrEqual(2);
+    expect(runtime.paused).toBe(true);
+
+    // the user's resume still goes through the same state prop
+    expect(runtime.resume()).toBe(true);
+    expect(calls.setPaused).toEqual([true, false]);
+    expect(calls.resume).toBe(1);
+    expect(runtime.paused).toBe(false);
+  });
+
+  it('leaves the normal background-tab behaviour alone while playing', async () => {
+    const clock = makeClock();
+    const { Dos, calls, doc, store } = makeJsDos();
+    const runtime = makeRuntime({ Dos, mount: makeMount(), clock });
+    await runtime.start({ url: 'a.jsdos' });
+
+    doc.setHidden(true);
+    expect(calls.pause).toBe(1);
+    doc.setHidden(false);
+    expect(calls.resume).toBe(1); // not paused by the user: js-dos resumes as usual
+    expect(store.paused).toBe(false);
+    expect(runtime.paused).toBe(false);
+  });
+
+  it('stop while paused clears the state without resuming, and a restart starts unpaused', async () => {
+    const clock = makeClock();
+    const engine = makeJsDos();
+    const runtime = makeRuntime({ Dos: engine.Dos, mount: makeMount(), clock });
+    await runtime.start({ url: 'a.jsdos' });
+    expect(runtime.pause()).toBe(true);
+
+    const result = await runtime.stop('user-stop');
+    expect(result.already).toBe(false);
+    expect(runtime.paused).toBe(false);
+    expect(engine.calls.resume).toBe(0); // teardown never flips the prop back to running
+    expect(engine.calls.setPaused).toEqual([true]);
+
+    // returning to the tab after the stop must not touch the old instance
+    engine.doc.setHidden(true);
+    engine.doc.setHidden(false);
+    expect(engine.calls.resume).toBe(0);
+
+    // restart = fresh instance with a fresh js-dos state
+    const next = makeJsDos();
+    const restarted = makeRuntime({ Dos: next.Dos, mount: makeMount(), clock });
+    await restarted.start({ url: 'a.jsdos' });
+    expect(restarted.paused).toBe(false);
+    expect(next.store.paused).toBe(false);
+    expect(next.calls.setPaused).toEqual([]);
   });
 });
