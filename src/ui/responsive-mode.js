@@ -45,6 +45,7 @@ export class ResponsiveMode {
     this.padHidden = false;
     this.overlayDismissed = false;
     this.lastLandscape = null;
+    this.keyboardOpen = false;
     this.attached = false;
   }
 
@@ -85,7 +86,9 @@ export class ResponsiveMode {
 
     root.dataset.touch = this.touch ? 'on' : 'off';
     root.dataset.landscape = this.immersive ? 'on' : 'off';
-    root.dataset.player = this.doc.body ? this.doc.body.dataset.playerState || 'idle' : 'idle';
+    // the player view owns the value; this only mirrors it onto <html> so the
+    // CSS state rules match even before the first resize event
+    root.dataset.player = (this.doc.body && this.doc.body.dataset.playerState) || root.dataset.player || 'idle';
 
     if (this.pad) {
       this.pad.dataset.force = this.padForced ? 'on' : 'off';
@@ -106,13 +109,43 @@ export class ResponsiveMode {
     if (!this.doc) return;
     const padBtn = this.doc.getElementById('miniPadBtn');
     if (padBtn) {
-      padBtn.textContent = this.padHidden ? '패드 보이기' : '패드 숨기기';
+      // the icon stays; only the accessible name and the small text change
+      const label = this.padHidden ? '가상 패드 보이기' : '가상 패드 숨기기';
       padBtn.setAttribute('aria-pressed', String(!this.padHidden));
+      padBtn.setAttribute('aria-label', label);
+      padBtn.title = label;
+      const padText = this.doc.getElementById('miniPadLabel');
+      if (padText) padText.textContent = this.padHidden ? '패드 꺼짐' : '패드';
     }
-    const exit = this.doc.getElementById('miniExitBtn');
-    if (exit) exit.textContent = this.immersive && this.isRunning() ? '✕' : '✕';
     const games = this.doc.getElementById('miniGames');
     if (games) games.hidden = false;
+  }
+
+  /** The phone keyboard shrinks the visual viewport instead of the window.
+   *  Flag it so CSS can fold the pad/mini bar away and give the screen room;
+   *  closing the keyboard or rotating restores the normal play view. */
+  syncKeyboard() {
+    if (!this.win || !this.win.visualViewport) return this;
+    const vv = this.win.visualViewport;
+    const open = (this.win.innerHeight - vv.height) > 120;
+    if (open === this.keyboardOpen) return this;
+    this.keyboardOpen = open;
+    if (this.doc) this.doc.documentElement.dataset.softkeyboard = open ? 'on' : 'off';
+    this.sync();
+    if (!open) this.revealScreen();
+    return this;
+  }
+
+  /** After the keyboard closes or the phone turns, bring the screen back. */
+  revealScreen() {
+    if (!this.doc || !this.isRunning()) return;
+    if (this.doc.documentElement.dataset.landscape === 'on') return;
+    const screen = this.doc.getElementById('screenShell');
+    if (!screen || typeof screen.getBoundingClientRect !== 'function') return;
+    const rect = screen.getBoundingClientRect();
+    const vh = this.win ? this.win.innerHeight : 0;
+    if (rect.top >= 0 && rect.bottom <= vh + 1) return;
+    try { screen.scrollIntoView({ block: 'start', behavior: 'instant' }); } catch (_) { /* ignore */ }
   }
 
   setPadHidden(hidden, { announce = true } = {}) {
@@ -141,12 +174,23 @@ export class ResponsiveMode {
 
   start() {
     if (this.attached || !this.win) return this;
-    this.onResize = () => this.sync();
-    this.onOrientation = () => { this.overlayDismissed = false; this.sync(); };
+    this.onResize = () => { this.syncKeyboard(); this.sync(); };
+    this.onOrientation = () => {
+      this.overlayDismissed = false;
+      this.syncKeyboard();
+      this.sync();
+      // phones report the new size a beat after the event
+      if (this.win.setTimeout) this.win.setTimeout(() => { this.syncKeyboard(); this.sync(); this.revealScreen(); }, 250);
+    };
     this.onFullscreen = () => this.sync();
+    this.onViewport = () => this.syncKeyboard();
     this.win.addEventListener('resize', this.onResize);
     this.win.addEventListener('orientationchange', this.onOrientation);
     this.doc.addEventListener('fullscreenchange', this.onFullscreen);
+    if (this.win.visualViewport) {
+      this.win.visualViewport.addEventListener('resize', this.onViewport);
+      this.win.visualViewport.addEventListener('scroll', this.onViewport);
+    }
 
     const doc = this.doc;
     const bind = (id, fn) => {
@@ -175,6 +219,10 @@ export class ResponsiveMode {
     this.win.removeEventListener('resize', this.onResize);
     this.win.removeEventListener('orientationchange', this.onOrientation);
     this.doc.removeEventListener('fullscreenchange', this.onFullscreen);
+    if (this.win.visualViewport) {
+      this.win.visualViewport.removeEventListener('resize', this.onViewport);
+      this.win.visualViewport.removeEventListener('scroll', this.onViewport);
+    }
     this.attached = false;
     return this;
   }

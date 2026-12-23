@@ -14,11 +14,11 @@ function optional(doc, id) {
 }
 
 const PHASES = {
-  idle: { kicker: 'READY', chip: '대기', chipState: 'idle' },
-  booting: { kicker: 'BOOTING', chip: '부팅 중', chipState: 'booting' },
-  running: { kicker: 'RUNNING', chip: '실행 중', chipState: 'running' },
-  error: { kicker: 'ERROR', chip: '오류', chipState: 'error' },
-  paused: { kicker: 'PAUSED', chip: '일시정지', chipState: 'idle' },
+  idle: { chip: '대기', chipState: 'idle' },
+  booting: { chip: '부팅 중', chipState: 'booting' },
+  running: { chip: '실행 중', chipState: 'running' },
+  error: { chip: '오류', chipState: 'error' },
+  paused: { chip: '일시정지', chipState: 'paused' },
 };
 
 
@@ -29,7 +29,6 @@ export class PlayerView {
       screen: doc.getElementById('screenShell'),
       stage: doc.getElementById('dosStage'),
       overlay: doc.getElementById('screenOverlay'),
-      kicker: doc.getElementById('overlayKicker'),
       title: doc.getElementById('overlayTitle'),
       sub: doc.getElementById('overlaySub'),
       hint: doc.getElementById('overlayHint'),
@@ -136,16 +135,18 @@ export class PlayerView {
   setPhase(phase, { message = '', detail = '', progress = null } = {}) {
     this.phase = PHASES[phase] ? phase : 'idle';
     const meta = PHASES[this.phase];
-    const { screen, overlay, kicker, title, sub, hint, play, playLabel, cancel, retry, progress: progressEl, progressText } = this.el;
+    const { screen, overlay, title, sub, hint, play, playLabel, cancel, retry, progress: progressEl } = this.el;
     if (!screen || !overlay) return;
 
+    // single source of truth: every surface (html / body / screen / chip) is
+    // written here in the same call, so CSS state rules never lag behind.
     screen.dataset.state = this.phase;
     screen.setAttribute('aria-busy', String(this.phase === 'booting'));
     overlay.dataset.phase = this.phase;
     document.body.dataset.playerState = this.phase;
+    this.doc.documentElement.dataset.player = this.phase;
     const running = this.phase === 'running';
     overlay.hidden = running;
-    if (kicker) kicker.textContent = meta.kicker;
     if (this.el.stateChip) {
       this.el.stateChip.textContent = meta.chip;
       this.el.stateChip.dataset.state = meta.chipState;
@@ -178,7 +179,11 @@ export class PlayerView {
       play.hidden = this.phase === 'booting' || this.phase === 'error';
       if (playLabel) playLabel.textContent = this.phase === 'paused' ? '계속하기' : '실행';
     }
-    if (cancel) cancel.hidden = this.phase !== 'booting';
+    if (cancel) {
+      // error also offers a way out (back to idle) next to retry
+      cancel.hidden = this.phase !== 'booting' && this.phase !== 'error';
+      cancel.textContent = this.phase === 'error' ? '닫기' : '취소';
+    }
     if (retry) retry.hidden = this.phase !== 'error';
     if (progressEl) progressEl.hidden = this.phase !== 'booting';
 
@@ -189,6 +194,27 @@ export class PlayerView {
     if (this.el.keymap) this.el.keymap.disabled = false;
     this.#syncRunControls();
     this.setProgress(this.phase === 'booting' ? progress : null);
+    if (this.phase === 'booting') this.revealScreen();
+  }
+
+  /** A game picked from the library (below the fold) must bring the screen back
+   *  into view so the boot happens where the player can see it. */
+  revealScreen() {
+    const screen = this.el.screen;
+    if (!screen || typeof screen.getBoundingClientRect !== 'function') return;
+    if (this.doc.documentElement.dataset.landscape === 'on') return;
+    const view = this.doc.defaultView;
+    const vh = view ? view.innerHeight : 0;
+    if (!vh) return;
+    const rect = screen.getBoundingClientRect();
+    if (rect.top >= 0 && rect.bottom <= vh + 1) return;
+    // jump at once: a smooth animation would leave the overlay controls moving
+    // (and unclickable) while the boot is already running
+    try {
+      screen.scrollIntoView({ block: 'start', behavior: 'instant' });
+    } catch (_) {
+      try { screen.scrollIntoView(); } catch (__) { /* ignore */ }
+    }
   }
 
   /** Pause / stop / mouse-capture controls stay in step with the phase. */
@@ -266,8 +292,11 @@ export class PlayerView {
     const mini = this.doc.getElementById('miniMuteBtn');
     if (mini) {
       mini.setAttribute('aria-pressed', String(silent));
-      mini.textContent = silent ? '🔇' : '🔊';
       mini.setAttribute('aria-label', silent ? '소리 켜기' : '소리 끄기');
+      mini.title = silent ? '소리 켜기' : '소리 끄기';
+      const icon = mini.querySelector('use');
+      if (icon) icon.setAttribute('href', silent ? '#i-mute' : '#i-volume');
+      else mini.textContent = silent ? '🔇' : '🔊';
     }
   }
 
@@ -305,7 +334,9 @@ export class PlayerView {
   setPadHidden(hidden) {
     if (this.el.padToggle) {
       this.el.padToggle.setAttribute('aria-pressed', String(!hidden));
-      this.el.padToggle.title = hidden ? '가상 게임패드 표시' : '가상 게임패드 숨김';
+      const label = hidden ? '가상 게임패드 표시' : '가상 게임패드 숨기기';
+      this.el.padToggle.setAttribute('aria-label', label);
+      this.el.padToggle.title = label;
     }
     if (this.el.padToggleLabel) this.el.padToggleLabel.textContent = hidden ? '패드 꺼짐' : '패드';
   }
