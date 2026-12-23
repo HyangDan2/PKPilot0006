@@ -197,6 +197,10 @@ code, kbd { font-family: var(--mono); }
 .engine-chip[data-state="running"] .dot { background: var(--accent); box-shadow: 0 0 0 3px rgba(139, 108, 232, 0.16); }
 .engine-chip[data-state="failed"] { color: var(--bad); border-color: rgba(209, 67, 67, 0.32); background: var(--bad-soft); }
 .engine-chip[data-state="failed"] .dot { background: var(--bad); }
+/* ready/running used to repeat the player state chip (“실행 중” twice): the
+   engine chip now only speaks when it has something to say — loading/failed */
+.engine-chip[data-state="ready"],
+.engine-chip[data-state="running"] { display: none; }
 
 .portal-menu { position: relative; }
 .portal-menu-btn {
@@ -227,15 +231,15 @@ code, kbd { font-family: var(--mono); }
 .portal-item:hover { background: var(--surface-2); color: var(--text); }
 
 /* ---------------------------------------------------------------- player -- */
-.player { padding: 22px 0 8px; }
+.player { padding: 16px 0 8px; }
 .player-head {
-  display: flex; align-items: flex-end; justify-content: space-between; gap: 24px;
-  margin-bottom: 14px;
+  display: flex; align-items: center; justify-content: space-between; gap: 24px;
+  margin-bottom: 10px;
 }
 .eyebrow {
   display: inline-flex; align-items: center; gap: 9px;
-  margin: 0 0 5px;
-  font-size: 10.5px; font-weight: 700; letter-spacing: 1.5px;
+  margin: 0 0 3px;
+  font-size: 10px; font-weight: 700; letter-spacing: 1.5px;
   color: var(--muted-2);
 }
 .eyebrow i {
@@ -243,24 +247,28 @@ code, kbd { font-family: var(--mono); }
   background: var(--accent); box-shadow: 0 0 0 3px rgba(139, 108, 232, 0.16);
 }
 .player-head h1 {
-  margin: 0; font-size: clamp(20px, 2.4vw, 27px); font-weight: 800; letter-spacing: -0.9px;
+  margin: 0; font-size: clamp(19px, 2vw, 24px); font-weight: 800; letter-spacing: -0.9px;
   line-height: 1.2;
 }
 .player-head h1 strong { color: var(--accent-2); font-weight: 800; }
 .player-lede {
-  margin: 0; max-width: 430px; word-break: keep-all;
-  font-size: 12.5px; line-height: 1.6; color: var(--muted);
+  margin: 0; max-width: 470px; word-break: keep-all;
+  font-size: 12px; line-height: 1.55; color: var(--muted);
   text-align: right;
 }
 .player-lede b { color: var(--text-body); }
 
-/* the screen */
+/* the screen — sized from the viewport height so the picture gets the room:
+   header 63 + compact head + one control row leave ~232 px of chrome */
 .screen {
   position: relative;
-  width: 100%;
+  width: min(100%, calc((100vh - 232px) * 1.6));
+  width: min(100%, calc(clamp(320px, 100dvh - 232px, 760px) * 1.6));
   aspect-ratio: 16 / 10;
-  max-height: min(66vh, 660px);
+  max-height: min(calc(100vh - 232px), 760px);
+  max-height: clamp(320px, calc(100dvh - 232px), 760px);
   margin-inline: auto;
+  scroll-margin-top: 76px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-xl);
   background:
@@ -273,6 +281,10 @@ code, kbd { font-family: var(--mono); }
 }
 .screen[data-state="running"] { border-color: var(--accent-line); }
 .screen[data-state="error"] { border-color: rgba(209, 67, 67, 0.55); }
+.screen:fullscreen {
+  width: 100vw; height: 100vh; max-height: none; aspect-ratio: auto;
+  border: 0; border-radius: 0; box-shadow: none;
+}
 .stage { position: absolute; inset: 0; background: #05060A; }
 .stage:focus { outline: none; }
 /* the stage is a focusable application region: keyboard players need to see
@@ -313,12 +325,6 @@ code, kbd { font-family: var(--mono); }
   box-shadow: 0 22px 60px rgba(4, 5, 10, 0.45);
   text-align: center;
 }
-.overlay-kicker {
-  margin: 0;
-  font-family: var(--mono); font-size: 9.5px; font-weight: 700; letter-spacing: 1.8px;
-  color: var(--accent);
-}
-.screen[data-state="error"] .overlay-kicker { color: var(--bad); }
 .overlay-title {
   font-size: clamp(17px, 2.2vw, 21px); font-weight: 800; letter-spacing: -0.5px;
   color: var(--text);
@@ -330,7 +336,7 @@ code, kbd { font-family: var(--mono); }
 .overlay-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 4px; }
 .primary-btn, .ghost-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  min-height: 40px; padding: 0 16px;
+  min-height: 44px; padding: 0 16px;
   border-radius: var(--radius-xs);
   border: 1px solid var(--border);
   background: var(--surface);
@@ -350,7 +356,7 @@ code, kbd { font-family: var(--mono); }
 .primary-btn:active, .ghost-btn:active { transform: translateY(0) scale(0.99); }
 [data-theme="dark"] .primary-btn { background: var(--accent); color: #0B1020; }
 [data-theme="dark"] .primary-btn:hover { background: var(--accent-strong); }
-.ghost-btn.small, .primary-btn.small { min-height: 34px; padding: 0 12px; font-size: 12.5px; }
+.ghost-btn.small, .primary-btn.small { min-height: 36px; padding: 0 12px; font-size: 12.5px; }
 .overlay-hint {
   margin: 2px 0 0; font-size: 11px; line-height: 1.5; color: var(--muted-2);
   max-width: 44ch;
@@ -396,8 +402,8 @@ code, kbd { font-family: var(--mono); }
 
 /* ------------------------------------------------------------ control bar -- */
 .control-bar {
-  display: flex; align-items: center; justify-content: space-between; gap: 14px;
-  margin-top: 12px; padding: 10px 14px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: 10px; padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
@@ -406,7 +412,7 @@ code, kbd { font-family: var(--mono); }
 .now-playing { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 220px; }
 .now-badge {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
-  width: 34px; height: 34px;
+  width: 32px; height: 32px;
   border: 1px solid var(--border); border-radius: 9px;
   background: var(--surface-2);
   font-family: var(--mono); font-size: 11px; font-weight: 700; color: var(--accent-2);
@@ -422,13 +428,14 @@ code, kbd { font-family: var(--mono); }
   white-space: nowrap;
 }
 .state-chip[data-state="running"] { color: var(--accent-2); border-color: var(--accent-line); background: var(--accent-soft); }
-.state-chip[data-state="booting"] { color: var(--warn); border-color: rgba(183, 121, 31, 0.3); background: rgba(183, 121, 31, 0.1); }
+.state-chip[data-state="booting"],
+.state-chip[data-state="paused"] { color: var(--warn); border-color: rgba(183, 121, 31, 0.3); background: rgba(183, 121, 31, 0.1); }
 .state-chip[data-state="error"] { color: var(--bad); border-color: rgba(209, 67, 67, 0.32); background: var(--bad-soft); }
 
-.controls { display: flex; align-items: center; gap: 6px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+.controls { display: flex; align-items: center; gap: 6px; flex: none; flex-wrap: nowrap; justify-content: flex-end; }
 .bar-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 36px; padding: 0 11px;
+  min-height: 44px; padding: 0 12px;
   border: 1px solid var(--border); border-radius: var(--radius-xs);
   background: var(--surface-2); color: var(--text-body);
   font-size: 12px; font-weight: 650; white-space: nowrap;
@@ -437,10 +444,10 @@ code, kbd { font-family: var(--mono); }
 .bar-btn:hover { border-color: var(--border-strong); color: var(--text); }
 .bar-btn[aria-pressed="true"] { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-2); }
 .bar-btn:disabled { opacity: 0.42; cursor: not-allowed; }
-.bar-btn .ic { width: 15px; height: 15px; }
-.volume-group { display: flex; align-items: center; gap: 2px; }
+.bar-btn .ic { width: 16px; height: 16px; }
+.volume-group { display: flex; align-items: center; gap: 4px; }
 .volume-range {
-  width: 72px; height: 36px; margin: 0; padding: 0;
+  width: 76px; height: 44px; margin: 0; padding: 0;
   accent-color: var(--accent);
   background: transparent;
 }
@@ -448,6 +455,21 @@ code, kbd { font-family: var(--mono); }
 .pad-btn, .kb-btn { display: none; }
 html[data-touch="on"] .pad-btn,
 html[data-touch="on"] .kb-btn { display: inline-flex; }
+
+/* state-aware control row: only controls the current player state can use are
+   shown — no dead buttons in idle/error; html[data-player] is the single source */
+html:not([data-player="running"]):not([data-player="paused"]) .bar-state { display: none !important; }
+html:not([data-player="running"]):not([data-player="paused"]) .mini-state { display: none !important; }
+/* fullscreen and mouse capture are desktop affordances; phones use the
+   immersive landscape view instead */
+html[data-touch="on"] .scope-desktop { display: none !important; }
+
+/* the phone keyboard shrinks the visual viewport: fold the pad/mini bar away
+   so the screen keeps the room and comes back when the keyboard closes */
+html[data-softkeyboard="on"] .pad,
+html[data-softkeyboard="on"] .mini-bar { display: none !important; }
+html[data-softkeyboard="on"]:not([data-landscape="on"]) .library,
+html[data-softkeyboard="on"]:not([data-landscape="on"]) .disclosure { display: none !important; }
 
 /* --------------------------------------------------------------- vpad ---- */
 .pad {
@@ -493,15 +515,15 @@ html[data-touch="on"] .kb-btn { display: inline-flex; }
   margin-top: 8px; padding-top: 8px;
   border-top: 1px dashed var(--border-soft);
 }
-.pad-extra .pad-key { min-height: 38px; font-size: 11px; }
+.pad-extra .pad-key { min-height: 44px; font-size: 11px; }
 .pad-extra .pad-key span { font-size: 8px; }
 .pad-more {
   margin-left: auto;
-  display: inline-flex; align-items: center;
-  min-height: 28px; padding: 0 10px;
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 44px; padding: 0 12px;
   border: 1px solid var(--border); border-radius: 999px;
   background: var(--surface); color: var(--muted);
-  font-size: 10.5px; font-weight: 650;
+  font-size: 11px; font-weight: 650;
 }
 .pad:not([data-extra="open"]) .pad-extra { display: none; }
 .pad[data-extra="open"] .pad-more { color: var(--accent-2); border-color: var(--accent-line); }
@@ -836,21 +858,29 @@ html[data-landscape="on"] .screen {
   max-height: none; aspect-ratio: auto;
   margin: 0; border: 0; border-radius: 0; box-shadow: none; background: #000;
 }
-html[data-landscape="on"] .screen-overlay { background: rgba(4, 5, 10, 0.9); }
-html[data-landscape="on"] .overlay-card { padding: 16px 18px; max-width: 420px; }
+/* the overlay card sits right under the mini bar, above the thumb zone, so it
+   never covers the action keys while it is up */
+html[data-landscape="on"] .screen-overlay {
+  align-items: flex-start;
+  padding: calc(max(8px, env(safe-area-inset-top)) + 52px) 14px 12px;
+  background: rgba(4, 5, 10, 0.9);
+}
+html[data-landscape="on"] .overlay-card { width: min(100%, 380px); padding: 12px 16px; gap: 6px; }
 html[data-landscape="on"] .toast {
   /* under the mini bar instead of on top of it */
   top: calc(max(10px, env(safe-area-inset-top)) + 54px); bottom: auto;
 }
-html[data-landscape="on"] .capture-flag { bottom: auto; top: 8px; }
+html[data-landscape="on"] .capture-flag { bottom: auto; top: calc(max(8px, env(safe-area-inset-top)) + 52px); }
 
 html[data-landscape="on"] .pad {
   position: fixed; z-index: 25; left: 0; right: 0; bottom: 0;
   display: block; margin: 0;
-  padding: 8px 14px calc(10px + env(safe-area-inset-bottom));
+  padding: 8px max(14px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
   border: 0; border-radius: 0; background: none;
   pointer-events: none;
 }
+/* while the overlay is up the pad stays reachable but recedes */
+html[data-landscape="on"]:not([data-player="running"]):not([data-player="paused"]) .pad-key { opacity: 0.34; }
 html[data-landscape="on"] .pad-head { display: block; margin: 0; height: 0; overflow: visible; }
 /* the pad heading text steps away, but the 보조 키 opener must stay reachable:
    hiding the whole head also hid Shift · Alt · 무기 on a phone */
@@ -868,12 +898,12 @@ html[data-landscape="on"] .pad-key.is-hot { opacity: 0.95; background: var(--acc
 html[data-landscape="on"] .dpad { grid-template-columns: repeat(3, 46px); grid-template-rows: repeat(3, 46px); gap: 6px; }
 html[data-landscape="on"] .pad-keys {
   max-width: 232px; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
-  margin-bottom: 42px; /* clears the floating 보조 키 opener */
+  margin-bottom: 0;
 }
 html[data-landscape="on"] .pad-body { align-items: flex-end; }
 html[data-landscape="on"] .pad-extra {
-  position: fixed; z-index: 26; right: 14px; left: auto;
-  bottom: calc(12px + env(safe-area-inset-bottom));
+  position: fixed; z-index: 26; right: max(14px, env(safe-area-inset-right)); left: auto;
+  bottom: calc(10px + env(safe-area-inset-bottom));
   width: min(66vw, 320px);
   display: none; grid-template-columns: repeat(6, minmax(44px, 1fr)); gap: 6px;
   margin: 0; padding: 8px;
@@ -886,15 +916,16 @@ html[data-landscape="on"] .pad-extra .pad-key { min-height: 44px; }
 html[data-landscape="on"] .pad[data-extra="open"] .pad-extra { display: grid; }
 /* the extra row takes the action keys' place instead of covering them */
 html[data-landscape="on"] .pad[data-extra="open"] .pad-keys { visibility: hidden; }
+/* the opener sits right above the action keys (not under them): a 44 px pill */
 html[data-landscape="on"] .pad-more {
-  position: fixed; z-index: 26; right: 14px;
-  bottom: calc(12px + env(safe-area-inset-bottom));
+  position: fixed; z-index: 26; right: max(14px, env(safe-area-inset-right));
+  bottom: calc(10px + env(safe-area-inset-bottom) + 94px + 8px);
   display: inline-flex; align-items: center; justify-content: center;
-  min-height: 36px; padding: 0 14px;
+  min-height: 44px; padding: 0 14px;
   border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 999px;
   background: rgba(255, 255, 255, 0.66); color: #2A2440;
-  font-size: 10.5px; font-weight: 650;
-  opacity: 0.7; pointer-events: auto;
+  font-size: 11px; font-weight: 650;
+  opacity: 0.78; pointer-events: auto;
 }
 html[data-landscape="on"] .pad[data-extra="open"] .pad-more { opacity: 0; pointer-events: none; }
 html[data-landscape="on"] .pad[data-hidden="on"] { display: none; }
@@ -903,7 +934,8 @@ html[data-landscape="on"] .pad[data-hidden="on"] { display: none; }
    and the game chips, 36 px for the secondary 보조 키 pill */
 html[data-landscape="on"] .mini-game,
 html[data-landscape="on"] .mini-btn { min-height: 44px; }
-html[data-landscape="on"] .mini-btn { min-width: 44px; padding: 0 10px; font-size: 11.5px; }
+html[data-landscape="on"] .mini-btn { min-width: 44px; padding: 0 10px; gap: 5px; font-size: 11.5px; }
+html[data-landscape="on"] .mini-btn .ic { width: 17px; height: 17px; }
 html[data-landscape="on"] .mini-game { padding: 0 12px; font-size: 11.5px; }
 html[data-landscape="on"] .mini-games { gap: 6px; }
 html[data-landscape="on"] .mini-actions { gap: 6px; }
@@ -964,6 +996,8 @@ html[data-theme="dark"][data-landscape="on"] .mini-exit { color: #FF9B96; }
   opacity: 0.85;
 }
 .mini-btn[aria-pressed="true"] { color: var(--accent-2); border-color: var(--accent-line); }
+.mini-btn .ic { width: 17px; height: 17px; }
+.mini-pad-label { font-size: 10.5px; font-weight: 650; }
 .mini-exit { color: #B3261E; }
 
 /* the shared toggle moves into the header (main.js) instead of floating over
@@ -1006,28 +1040,60 @@ html[data-landscape="on"] .hd2-theme-toggle { display: none; }
 
 /* ----------------------------------------------------------- responsive -- */
 @media (max-width: 900px) {
-  .player-head { flex-direction: column; align-items: flex-start; gap: 8px; }
-  .player-lede { text-align: left; max-width: none; }
+  .player-head { gap: 16px; }
+  .player-lede { max-width: 320px; font-size: 11.5px; }
   .library-split { grid-template-columns: minmax(0, 1fr); }
   .control-bar { flex-wrap: wrap; }
   .now-playing { flex: 1 1 100%; }
   .controls { flex: 1 1 100%; justify-content: flex-start; }
-  .volume-range { width: 60px; }
 }
 
+/* phone portrait: the screen is the hero at the top; chrome above it is
+   folded to a single compact heading, the control bar becomes icon targets
+   under the screen and the pad sits in the thumb zone below */
 @media (max-width: 720px) {
-  .shell, .header-inner { width: min(100% - 28px, 1180px); }
-  .player { padding-top: 14px; }
-  .screen { aspect-ratio: 4 / 3; max-height: 54vh; border-radius: var(--radius); }
-  .overlay-card { padding: 16px 14px; gap: 7px; }
+  .shell, .header-inner { width: min(100% - 24px, 1180px); }
+  .header-inner { min-height: 56px; }
+  .brand { font-size: 20px; }
+  .brand-name { font-size: 20px; }
+  .player { padding-top: 8px; }
+  .player-head { margin-bottom: 8px; }
+  .eyebrow { display: none; }
+  .player-head h1 { font-size: 18px; letter-spacing: -0.5px; }
+  .player-lede { display: none; }
+  .screen {
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    max-height: min(46dvh, calc(100dvh - 300px));
+    border-radius: var(--radius);
+    scroll-margin-top: 64px;
+  }
+  .overlay-card { padding: 14px 14px; gap: 7px; }
   .overlay-sub { font-size: 11.5px; }
-  .controls { gap: 5px; }
-  .bar-btn { min-height: 40px; padding: 0 10px; font-size: 11.5px; }
-  .pad-body { gap: 8px; }
-  .dpad { grid-template-columns: repeat(3, 42px); grid-template-rows: repeat(3, 42px); gap: 5px; }
-  .pad-keys { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; max-width: none; }
-  .bar-btn .ic { width: 14px; height: 14px; }
+  .control-bar { gap: 8px; margin-top: 8px; padding: 8px 10px; }
+  .now-playing { gap: 8px; }
+  .now-badge { width: 30px; height: 30px; font-size: 10.5px; }
+  .now-text strong { font-size: 13px; }
+  .now-text span { font-size: 10px; }
+  .state-chip { font-size: 10px; padding: 2px 7px; }
+  .controls { gap: 4px; justify-content: flex-start; }
+  .bar-btn { min-height: 44px; min-width: 44px; padding: 0 10px; font-size: 11.5px; }
+  .bar-btn .ic { width: 16px; height: 16px; }
   .volume-range { display: none; }
+  /* touch phones: one equal row of 44 px icon buttons (labels stay for
+     screen readers through aria-label) */
+  html[data-touch="on"] .controls > * { flex: 1 1 0; min-width: 0; }
+  html[data-touch="on"] .bar-btn { width: 100%; padding: 0; justify-content: center; }
+  html[data-touch="on"] .bar-btn .bar-label { display: none; }
+  html[data-touch="on"] .volume-group { display: flex; }
+  html[data-touch="on"] .volume-group .bar-btn { flex: 1 1 auto; width: 100%; }
+  .pad { margin-top: 8px; padding: 8px 10px 10px; }
+  .pad-head { margin-bottom: 8px; min-height: 44px; }
+  .pad-body { gap: 8px; }
+  .dpad { grid-template-columns: repeat(3, 46px); grid-template-rows: repeat(3, 46px); gap: 6px; }
+  .pad-keys { grid-template-columns: repeat(3, minmax(44px, 1fr)); gap: 6px; max-width: none; }
+  .pad-extra { grid-template-columns: repeat(6, minmax(44px, 1fr)); gap: 6px; }
+  .pad-extra .pad-key { min-height: 44px; font-size: 10.5px; }
   .cards { grid-template-columns: minmax(0, 1fr); }
   .game-card.is-compact .card-media { width: 112px; }
   .keydialog {
@@ -1039,17 +1105,17 @@ html[data-landscape="on"] .hd2-theme-toggle { display: none; }
   .keydialog-row { padding: 6px 4px; gap: 8px; }
   .keyslot { min-width: 38px; height: 32px; font-size: 10.5px; }
   .site-footer { flex-direction: column; align-items: flex-start; gap: 6px; padding-bottom: 34px; }
-  .toast { white-space: normal; }
+  .toast { white-space: normal; top: calc(62px + env(safe-area-inset-top)); bottom: auto; }
   .adhd { display: none; }
 }
 
 @media (max-width: 380px) {
   .brand em { display: none; }
   .engine-chip { display: none; }
-  /* the d-pad and the buttons stack: 3×44 + 3×56 side by side needs 320 px */
+  /* the d-pad and the buttons stack when 3×46 + 3×44 will not sit side by side */
   .pad-body { flex-direction: column; align-items: stretch; gap: 8px; }
-  .dpad { margin-inline: auto; grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(3, 44px); }
-  .pad-keys { max-width: none; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dpad { margin-inline: auto; grid-template-columns: repeat(3, 46px); grid-template-rows: repeat(3, 46px); }
+  .pad-keys { max-width: none; grid-template-columns: repeat(3, minmax(44px, 1fr)); }
   .pad-extra .pad-key span { display: none; }
   .card-blurb { display: none; }
 }
