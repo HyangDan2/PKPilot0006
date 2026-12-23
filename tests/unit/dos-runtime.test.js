@@ -212,3 +212,81 @@ describe('DosRuntime teardown snapshot', () => {
     expect(two.already).toBe(true); // a second stop joins the first, never repeats it
   });
 });
+
+describe('DosRuntime pause and mouse capture (js-dos 8.5.4 API)', () => {
+  function makeRichDos({ ciPause = true, propsPause = false, mouseProp = true } = {}) {
+    const calls = { pause: 0, resume: 0, setPaused: [], mouse: [] };
+    const Dos = (target, options) => {
+      const ci = { sendKeyEvent: () => {} };
+      if (ciPause) {
+        ci.pause = () => { calls.pause += 1; };
+        ci.resume = () => { calls.resume += 1; };
+      }
+      options.onEvent('ci-ready', ci);
+      const props = { stop: async () => {}, setVolume: () => {} };
+      if (propsPause) props.setPaused = (value) => { calls.setPaused.push(value); };
+      if (mouseProp) props.setMouseCapture = (value) => { calls.mouse.push(value); };
+      return props;
+    };
+    return { Dos, calls };
+  }
+
+  it('pauses and resumes through CommandInterface.pause/resume', async () => {
+    const clock = makeClock();
+    const { Dos, calls } = makeRichDos();
+    const runtime = makeRuntime({ Dos, mount: makeMount(), clock });
+    expect(runtime.pause()).toBe(false); // nothing running yet
+    await runtime.start({ url: 'a.jsdos' });
+    expect(runtime.paused).toBe(false);
+    expect(runtime.pause()).toBe(true);
+    expect(runtime.pause()).toBe(true); // idempotent, no duplicate ci.pause
+    expect(runtime.paused).toBe(true);
+    expect(calls.pause).toBe(1);
+    expect(runtime.resume()).toBe(true);
+    expect(runtime.paused).toBe(false);
+    expect(calls.resume).toBe(1);
+    await runtime.stop('test');
+    expect(runtime.paused).toBe(false);
+    expect(runtime.pause()).toBe(false);
+  });
+
+  it('falls back to props.setPaused when the CommandInterface has no pause()', async () => {
+    const clock = makeClock();
+    const { Dos, calls } = makeRichDos({ ciPause: false, propsPause: true });
+    const runtime = makeRuntime({ Dos, mount: makeMount(), clock });
+    await runtime.start({ url: 'a.jsdos' });
+    expect(runtime.pause()).toBe(true);
+    expect(runtime.resume()).toBe(true);
+    expect(calls.setPaused).toEqual([true, false]);
+  });
+
+  it('reports false when this build supports neither pause path', async () => {
+    const clock = makeClock();
+    const { Dos } = makeRichDos({ ciPause: false, propsPause: false });
+    const runtime = makeRuntime({ Dos, mount: makeMount(), clock });
+    await runtime.start({ url: 'a.jsdos' });
+    expect(runtime.pause()).toBe(false);
+    expect(runtime.paused).toBe(false);
+  });
+
+  it('arms and disarms js-dos mouse capture only when the prop exists', async () => {
+    const clock = makeClock();
+    const { Dos, calls } = makeRichDos();
+    const runtime = makeRuntime({ Dos, mount: makeMount(), clock });
+    await runtime.start({ url: 'a.jsdos' });
+    expect(runtime.setMouseCapture(true)).toBe(true);
+    expect(runtime.mouseCapture).toBe(true);
+    expect(runtime.setMouseCapture(false)).toBe(true);
+    expect(runtime.mouseCapture).toBe(false);
+    expect(calls.mouse).toEqual([true, false]);
+
+    await runtime.stop('test');
+    expect(runtime.setMouseCapture(true)).toBe(false); // stopped: no prop left
+
+    const plain = makeRichDos({ mouseProp: false });
+    const withoutProp = makeRuntime({ Dos: plain.Dos, mount: makeMount(), clock: makeClock() });
+    await withoutProp.start({ url: 'b.jsdos' });
+    expect(withoutProp.setMouseCapture(true)).toBe(false);
+    expect(withoutProp.mouseCapture).toBe(false);
+  });
+});

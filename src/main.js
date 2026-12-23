@@ -17,7 +17,7 @@ import { SessionManager } from './core/session-manager.js';
 import { InputManager } from './input/input-manager.js';
 import { KeyboardInput } from './input/keyboard.js';
 import { TouchPad, SoftKeyboard } from './input/gamepad.js';
-import { KeymapStore, KBD, KEY_INFO, ACTIONS, keyLabel, padCodesFor, resolveSlot } from './input/keymap.js';
+import { KeymapStore, KBD, KEY_INFO, ACTIONS, keyLabel, padCodesFor, resolveSlot, profileFor } from './input/keymap.js';
 import { LocalBundleManager, validateBundle, formatSize } from './files/local-bundle.js';
 import { PlayerView } from './ui/player-view.js';
 import { GameLibrary } from './ui/game-library.js';
@@ -56,6 +56,8 @@ const app = {
   volume: Math.max(0, Math.min(1, readNumber(STORAGE.volume, 1))),
   lastVolume: Math.max(0.1, Math.min(1, readNumber(STORAGE.volume, 1))) || 1,
   profile: 'arrows',
+  /** js-dos mouse capture: only ever armed by an explicit user action */
+  mouseCapture: false,
   current: null,
   lastError: null,
   localFile: null,
@@ -210,7 +212,9 @@ function friendlyError(error) {
 
 function selectTarget(target) {
   app.current = target;
-  app.profile = target && target.pad === 'doom' ? 'doom' : 'arrows';
+  app.profile = profileFor(target);
+  const padEl = $('pad');
+  if (padEl) padEl.dataset.profile = app.profile;
   view.setTarget(target);
   library.setCurrent(target ? target.id : null);
 }
@@ -220,6 +224,8 @@ async function startGame(target, { force = false } = {}) {
   claimLocal(target);
   const token = ++app.bootToken;
   app.lastError = null;
+  dismissPaused();
+  disarmMouseCapture({ silent: true });
   selectTarget(target);
   view.setPhase('booting', { message: 'DOSBox WebAssembly를 올리는 중입니다…' });
   library.setPending(target.id);
@@ -275,6 +281,7 @@ function handleSessionEvent(event) {
   if (typeof event.generation === 'number' && event.generation !== session.generation) return;
   switch (event.type) {
     case 'booting':
+      dismissPaused();
       input.setGeneration(event.generation);
       library.setBusy(true);
       library.setPending(event.target ? event.target.id : null);
@@ -287,6 +294,9 @@ function handleSessionEvent(event) {
     case 'running': {
       const target = event.target;
       input.setGeneration(event.generation);
+      dismissPaused();
+      app.mouseCapture = false;
+      view.setMouseCapture({ armed: false, supported: !responsive.touch });
       library.setBusy(false);
       library.setPending(null);
       library.setRunning(target.id);
@@ -302,6 +312,9 @@ function handleSessionEvent(event) {
     }
     case 'error': {
       const error = event.error || {};
+      dismissPaused();
+      app.mouseCapture = false;
+      view.setMouseCapture({ armed: false, supported: !responsive.touch });
       library.setBusy(false);
       library.setPending(null);
       library.setRunning(null);
@@ -319,11 +332,14 @@ function handleSessionEvent(event) {
       break;
     }
     case 'idle':
+      dismissPaused();
+      app.mouseCapture = false;
+      view.setMouseCapture({ armed: false, supported: !responsive.touch });
       library.setBusy(false);
       library.setPending(null);
       library.setRunning(null);
       view.setEngine(engine.status());
-      if (view.phase === 'booting' || view.phase === 'running') view.setPhase('idle');
+      if (view.phase === 'booting' || view.phase === 'running' || view.phase === 'paused') view.setPhase('idle');
       break;
     default:
       break;
@@ -350,6 +366,7 @@ async function retry() {
 
 async function cancelBoot() {
   app.bootToken += 1; // anything still waiting on the engine is now stale
+  dismissPaused();
   library.setPending(null);
   library.setBusy(false);
   view.setPhase('idle');
@@ -360,6 +377,115 @@ async function cancelBoot() {
   await session.stop('cancel');
   input.releaseAll('cancel');
 }
+
+/* ------------------------------------------------- pause · resume · stop -- */
+/** A user pause closes the capture gate; any other state change clears it. */
+function dismissPaused() {
+  input.unblock('paused');
+}
+
+function pauseGame() {
+  if (view.phase !== 'running' || !session.running) return false;
+  if (!session.pause()) {
+    view.toast('이 실행에서는 일시정지를 지원하지 않습니다', 'warn');
+    return false;
+  }
+  input.block('paused'); // releases every held key and keeps new ones off the emulator
+  view.setPhase('paused');
+  view.toast('일시정지 — 계속하기를 누르면 이어서 플레이합니다');
+  return true;
+}
+
+function resumeGame() {
+  if (view.phase !== 'paused' || !session.runtime) return false;
+  if (!session.resume()) {
+    view.toast('재개하지 못했습니다 — 다시 시작해 주세요', 'warn');
+    return false;
+  }
+  dismissPaused();
+  view.setPhase('running');
+  applyAudio();
+  view.focusStage({ force: true });
+  view.toast('계속 진행합니다');
+  return true;
+}
+
+function togglePause() {
+  if (view.phase === 'paused') return resumeGame();
+  return pauseGame();
+}
+
+async function stopGame(reason = 'user-stop') {
+  if (view.phase === 'booting') return cancelBoot();
+  if (!session.runtime && view.phase !== 'paused' && view.phase !== 'running') return false;
+  disarmMouseCapture({ silent: true });
+  dismissPaused();
+  input.releaseAll('stop');
+  library.setPending(null);
+  library.setBusy(false);
+  library.setRunning(null);
+  view.setPhase('idle');
+  view.setEngine(engine.status());
+  await session.stop(reason);
+  view.toast('실행을 종료했습니다');
+  return true;
+}
+
+/* ------------------------------------------------------- mouse capture --- */
+/* js-dos 8.5.4 offers props.setMouseCapture(boolean) → pointer lock on the
+   canvas. It stays off until the player arms it, never runs on a touch
+   device, and Esc (browser pointer-lock exit) disarms it with an explanation. */
+let pointerWasLocked = false;
+
+function mouseCaptureSupported() {
+  return !responsive.touch;
+}
+
+function disarmMouseCapture({ silent = false } = {}) {
+  const was = app.mouseCapture;
+  app.mouseCapture = false;
+  if (session.runtime && typeof session.runtime.setMouseCapture === 'function') {
+    try { session.runtime.setMouseCapture(false); } catch (_) { /* ignore */ }
+  }
+  view.setMouseCapture({ armed: false, supported: mouseCaptureSupported() });
+  if (was && !silent) view.toast('마우스 캡처를 껐습니다');
+}
+
+function toggleMouseCapture() {
+  if (!mouseCaptureSupported()) {
+    view.setMouseCapture({ armed: false, supported: false });
+    view.toast('터치 기기에서는 마우스 캡처를 쓸 수 없습니다', 'warn');
+    return false;
+  }
+  if (view.phase !== 'running' || !session.runtime) {
+    view.toast('먼저 게임을 실행하세요', 'warn');
+    return false;
+  }
+  if (app.mouseCapture) {
+    disarmMouseCapture();
+    return false;
+  }
+  const ok = session.runtime.setMouseCapture ? session.runtime.setMouseCapture(true) : false;
+  if (!ok) {
+    view.setMouseCapture({ armed: false, supported: false });
+    view.toast('이 실행에서는 마우스 캡처를 지원하지 않습니다', 'warn');
+    return false;
+  }
+  app.mouseCapture = true;
+  view.setMouseCapture({ armed: true, supported: true });
+  view.toast('마우스 캡처 켜짐 — 화면을 클릭하면 잠기고 Esc로 해제합니다');
+  return true;
+}
+
+document.addEventListener('pointerlockchange', () => {
+  const locked = !!document.pointerLockElement;
+  if (pointerWasLocked && !locked && app.mouseCapture) {
+    // Esc or the browser released the capture: do not silently re-arm it
+    disarmMouseCapture({ silent: true });
+    view.toast('마우스 캡처 해제됨 — 다시 켜려면 마우스 캡처를 누르세요');
+  }
+  pointerWasLocked = locked;
+});
 
 /* ------------------------------------------------------------ file input -- */
 function handleFile(file) {
@@ -387,7 +513,7 @@ function handleFile(file) {
 
 /* --------------------------------------------------------------- controls -- */
 view.bind({
-  onPlay: () => startGame(app.current || GAMES[0]),
+  onPlay: () => (view.phase === 'paused' ? resumeGame() : startGame(app.current || GAMES[0])),
   onCancel: () => cancelBoot(),
   onRetry: () => retry(),
   onRestart: () => {
@@ -395,6 +521,9 @@ view.bind({
     view.toast('다시 시작합니다');
     startGame(app.current);
   },
+  onPause: () => togglePause(),
+  onStop: () => stopGame(),
+  onMouseCapture: () => toggleMouseCapture(),
   onMute: () => toggleMute(),
   onVolume: (value) => setVolumeLevel(Number(value) / 100),
   onFullscreen: () => toggleFullscreen(),
@@ -433,6 +562,7 @@ document.addEventListener('fullscreenchange', () => {
 });
 
 /* ----------------------------------------------------------------- input -- */
+let settings = null; // assigned below; the keyboard reads its listening state
 const keyboard = new KeyboardInput({
   manager: input,
   store: keymapStore,
@@ -441,6 +571,8 @@ const keyboard = new KeyboardInput({
   // the page keeps its keyboard until a game runs, and any focused UI control
   // keeps its own keys while it does
   isCapturing: () => session.running,
+  // while the key settings dialog waits for a key, every key is the dialog's
+  isListening: () => !!(settings && settings.listening),
   onActivity: (code, down) => flashPad(code, down),
 }).attach();
 
@@ -482,10 +614,13 @@ const softKeyboard = new SoftKeyboard({
 
 input.subscribe((event) => {
   if (event.type === 'capture') view.setCaptureFlag(event.blocked);
+  // a hard reset from outside (blur, pause, session stop, generation change)
+  // must also clear the pad's fingers and highlights, not just the key holds
+  if (event.type === 'release-all') touchPad.releaseAll();
 });
 
 /* ------------------------------------------------------- keymap settings -- */
-const settings = new SettingsDialog({
+settings = new SettingsDialog({
   dialog: $('keymapModal'),
   listEl: $('keymapList'),
   noteEl: $('keymapNote'),
@@ -590,6 +725,7 @@ if (padForceBtn) {
   });
 }
 applyPadForce(false);
+view.setMouseCapture({ armed: false, supported: !responsive.touch });
 
 $('resetPadBtn').addEventListener('click', () => {
   responsive.setPadHidden(false, { announce: false });
@@ -718,6 +854,15 @@ window.__pkpilot = {
   releaseAll: () => input.releaseAll('debug'),
   tap: (code) => input.tap(code),
   typeText: (text) => softKeyboard.typeText(text),
+  pause: () => pauseGame(),
+  resume: () => resumeGame(),
+  togglePause: () => togglePause(),
+  stopGame: () => stopGame(),
+  setMouseCapture: (enabled) => {
+    if (enabled) return toggleMouseCapture();
+    disarmMouseCapture();
+    return false;
+  },
   sendKey,
   KBD,
   actions: ACTIONS,
@@ -748,6 +893,9 @@ window.__pkpilot = {
       sources: Object.fromEntries(input.heldCodes().map((code) => [code, input.sourcesOf(code)])),
     },
     phase: view.phase,
+    paused: view.phase === 'paused',
+    mouseCapture: { armed: app.mouseCapture, supported: mouseCaptureSupported() },
+    pad: { profile: app.profile, pointers: touchPad.activePointers },
     target: app.current ? app.current.id : null,
     keymap: keymapStore.map,
     wasd: app.wasd,

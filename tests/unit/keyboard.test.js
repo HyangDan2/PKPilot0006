@@ -149,10 +149,13 @@ describe('KeyboardInput capture policy', () => {
   it('stays quiet while the capture gate is closed', () => {
     const { keyboard, manager, sent } = makeKeyboard();
     manager.block('settings');
-    const event = key('keydown', 'ArrowUp', node());
+    let stopped = false;
+    const event = key('keydown', 'ArrowUp', node(), { stopPropagation: () => { stopped = true; } });
     expect(keyboard.onDown(event)).toBe(false);
     expect(sent).toEqual([]);
     expect(manager.stats.blockedPresses).toBe(0); // nothing even reached the manager
+    expect(event.defaultPrevented).toBe(false);   // the page default still runs
+    expect(stopped).toBe(true);                    // js-dos' own listener never sees it
   });
 
   it('keeps a control’s key away from the emulator listener but not from the page', () => {
@@ -172,5 +175,50 @@ describe('KeyboardInput capture policy', () => {
     const repeated = key('keydown', 'ArrowUp', body, { repeat: true });
     expect(keyboard.onDown(repeated)).toBe(false);
     expect(sent).toEqual([['ArrowUp', true]]);
+  });
+
+  it('takes an auto-repeat as a fresh press after blur released the hold', () => {
+    const { keyboard, manager, sent } = makeKeyboard();
+    const body = node();
+    keyboard.onDown(key('keydown', 'ArrowUp', body));
+    // window blur (alt-tab / OS overlay) lifts every key the player still holds
+    keyboard.onBlur();
+    expect(manager.isHeld('ArrowUp')).toBe(false);
+
+    // the OS keeps sending repeats for the key that is still physically down
+    const repeated = key('keydown', 'ArrowUp', body, { repeat: true });
+    expect(keyboard.onDown(repeated)).toBe(true);
+    expect(manager.isHeld('ArrowUp')).toBe(true);
+    expect(sent).toEqual([['ArrowUp', true], ['ArrowUp', false], ['ArrowUp', true]]);
+
+    // a second repeat now that the key is held again is still dropped
+    expect(keyboard.onDown(key('keydown', 'ArrowUp', body, { repeat: true }))).toBe(false);
+  });
+
+  it('hands every key to the key settings dialog while it is binding a key', () => {
+    const sent = [];
+    const manager = new InputManager({ send: (code, down) => sent.push([code, down]) });
+    let listening = true;
+    const keyboard = new KeyboardInput({
+      manager,
+      store: STORE,
+      getProfile: () => 'arrows',
+      isWasdEnabled: () => true,
+      isCapturing: () => true,
+      isListening: () => listening,
+    });
+    manager.block('settings');
+    const button = node(['button'], node(['dialog']));
+    let stopped = false;
+    const event = key('keydown', 'ArrowUp', button, { stopPropagation: () => { stopped = true; } });
+    expect(keyboard.onDown(event)).toBe(false);
+    expect(event.defaultPrevented).toBe(false);
+    expect(stopped).toBe(false); // the dialog's own capture listener must still get it
+    expect(sent).toEqual([]);
+
+    listening = false; // dialog is open but not waiting for a key
+    const other = key('keydown', 'ArrowUp', node(), { stopPropagation: () => { stopped = true; } });
+    expect(keyboard.onDown(other)).toBe(false);
+    expect(stopped).toBe(true); // blocked gate still keeps the emulator listener out
   });
 });

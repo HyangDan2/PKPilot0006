@@ -5,6 +5,14 @@
    session manager reports.
    ========================================================================== */
 
+import { profileFor, profileMeta } from '../input/keymap.js';
+
+/* Optional controls: B owns the markup; when an id is present the wiring is
+   automatic, when it is absent the player still works. */
+function optional(doc, id) {
+  return doc && typeof doc.querySelector === 'function' ? doc.querySelector(`#${id}`) : null;
+}
+
 const PHASES = {
   idle: { kicker: 'READY', chip: '대기', chipState: 'idle' },
   booting: { kicker: 'BOOTING', chip: '부팅 중', chipState: 'booting' },
@@ -12,6 +20,7 @@ const PHASES = {
   error: { kicker: 'ERROR', chip: '오류', chipState: 'error' },
   paused: { kicker: 'PAUSED', chip: '일시정지', chipState: 'idle' },
 };
+
 
 export class PlayerView {
   constructor(doc = document) {
@@ -46,6 +55,12 @@ export class PlayerView {
       fs: doc.getElementById('fsBtn'),
       fsLabel: doc.getElementById('fsLabel'),
       keymap: doc.getElementById('keymapBtn'),
+      pause: optional(doc, 'pauseBtn'),
+      pauseLabel: optional(doc, 'pauseLabel'),
+      stop: optional(doc, 'stopBtn'),
+      mouseCapture: optional(doc, 'mouseCaptureBtn'),
+      miniPause: optional(doc, 'miniPauseBtn'),
+      miniStop: optional(doc, 'miniStopBtn'),
       padToggle: doc.getElementById('padToggleBtn'),
       padToggleLabel: doc.getElementById('padToggleLabel'),
       padHint: doc.getElementById('padHint'),
@@ -57,6 +72,8 @@ export class PlayerView {
     this.handlers = {};
     /** the audio state the slider has to agree with */
     this.audio = { volume: 1, muted: false };
+    /** js-dos mouse capture: explicitly armed by the player, never automatic */
+    this.mouseCapture = { armed: false, supported: true };
   }
 
   bind(handlers = {}) {
@@ -71,6 +88,11 @@ export class PlayerView {
     on(this.el.mute, 'click', () => this.handlers.onMute && this.handlers.onMute());
     on(this.el.fs, 'click', () => this.handlers.onFullscreen && this.handlers.onFullscreen());
     on(this.el.fsExit, 'click', () => this.handlers.onExitFullscreen && this.handlers.onExitFullscreen());
+    on(this.el.pause, 'click', () => this.handlers.onPause && this.handlers.onPause());
+    on(this.el.stop, 'click', () => this.handlers.onStop && this.handlers.onStop());
+    on(this.el.mouseCapture, 'click', () => this.handlers.onMouseCapture && this.handlers.onMouseCapture());
+    on(this.el.miniPause, 'click', () => this.handlers.onPause && this.handlers.onPause());
+    on(this.el.miniStop, 'click', () => this.handlers.onStop && this.handlers.onStop());
     on(this.el.volume, 'input', () => {
       if (this.handlers.onVolume) this.handlers.onVolume(Number(this.el.volume.value));
     });
@@ -107,8 +129,7 @@ export class PlayerView {
     if (this.el.nowBadge) this.el.nowBadge.textContent = t ? (t.badge || t.name.slice(0, 2).toUpperCase()) : '—';
     if (this.el.nowTitle) this.el.nowTitle.textContent = t ? t.name : '게임을 선택하세요';
     if (this.el.nowMeta) this.el.nowMeta.textContent = t ? this.describe(t) : '아래 라이브러리에서 고르세요';
-    if (t && t.pad === 'doom' && this.el.padHint) this.el.padHint.textContent = '가상 게임패드 · ▲▼ 이동 · ◀▶ 회전 · Alt 옆걸음';
-    else if (this.el.padHint) this.el.padHint.textContent = '가상 게임패드 · 터치로 조작';
+    if (t && this.el.padHint) this.el.padHint.textContent = profileMeta(profileFor(t)).padHint;
     if (this.phase === 'idle' || this.phase === 'paused') this.setPhase(this.phase);
   }
 
@@ -134,25 +155,28 @@ export class PlayerView {
     if (title) {
       title.textContent = this.phase === 'error'
         ? `${name} 실행 실패`
-        : running ? name : this.phase === 'booting' ? `${name} 부팅 중` : `${name} 실행`;
+        : running ? name
+          : this.phase === 'booting' ? `${name} 부팅 중`
+            : this.phase === 'paused' ? `${name} 일시정지`
+              : `${name} 실행`;
     }
     if (sub) {
       if (this.phase === 'error') sub.textContent = message || '부팅하지 못했습니다.';
       else if (this.phase === 'booting') sub.textContent = message || 'DOSBox WebAssembly를 올리는 중입니다…';
-      else if (this.phase === 'paused') sub.textContent = message || '다시 실행하면 이어서 플레이할 수 있습니다.';
+      else if (this.phase === 'paused') sub.textContent = message || '계속하기를 누르면 이어서 플레이합니다.';
       else sub.textContent = this.target
         ? `${this.describe(this.target)}${this.target.size ? ' · ' + this.target.size : ''}`
         : '라이브러리에서 게임을 고르세요';
     }
     if (hint) {
-      hint.hidden = running || this.phase === 'booting';
+      hint.hidden = running || this.phase === 'booting' || this.phase === 'paused';
       hint.textContent = this.phase === 'error'
         ? (detail || '잠시 뒤 다시 시도해 주세요.')
         : this.target ? '한 번 누르면 DOSBox가 부팅됩니다' : '아래 라이브러리에서 고르세요';
     }
     if (play) {
       play.hidden = this.phase === 'booting' || this.phase === 'error';
-      if (playLabel) playLabel.textContent = this.phase === 'paused' ? '다시 실행' : '실행';
+      if (playLabel) playLabel.textContent = this.phase === 'paused' ? '계속하기' : '실행';
     }
     if (cancel) cancel.hidden = this.phase !== 'booting';
     if (retry) retry.hidden = this.phase !== 'error';
@@ -163,7 +187,47 @@ export class PlayerView {
       if (node) node.disabled = !canControl;
     });
     if (this.el.keymap) this.el.keymap.disabled = false;
+    this.#syncRunControls();
     this.setProgress(this.phase === 'booting' ? progress : null);
+  }
+
+  /** Pause / stop / mouse-capture controls stay in step with the phase. */
+  #syncRunControls() {
+    const canControl = this.phase === 'running' || this.phase === 'paused';
+    const paused = this.phase === 'paused';
+    if (this.el.pause) {
+      this.el.pause.disabled = !canControl;
+      this.el.pause.setAttribute('aria-pressed', String(paused));
+      this.el.pause.setAttribute('aria-label', paused ? '계속하기' : '일시정지');
+      this.el.pause.title = paused ? '계속하기' : '일시정지';
+    }
+    if (this.el.pauseLabel) this.el.pauseLabel.textContent = paused ? '계속' : '일시정지';
+    if (this.el.stop) this.el.stop.disabled = !canControl;
+    if (this.el.miniPause) {
+      this.el.miniPause.disabled = !canControl;
+      this.el.miniPause.setAttribute('aria-pressed', String(paused));
+      this.el.miniPause.textContent = paused ? '▶' : '❚❚';
+      this.el.miniPause.setAttribute('aria-label', paused ? '계속하기' : '일시정지');
+    }
+    if (this.el.miniStop) this.el.miniStop.disabled = !canControl;
+    if (this.el.mouseCapture) {
+      const { armed, supported } = this.mouseCapture;
+      const usable = supported && this.phase === 'running';
+      this.el.mouseCapture.disabled = !usable;
+      this.el.mouseCapture.setAttribute('aria-pressed', String(armed && supported));
+      this.el.mouseCapture.dataset.supported = String(supported);
+      this.el.mouseCapture.setAttribute('aria-label', '마우스 캡처');
+      this.el.mouseCapture.title = !supported
+        ? '터치 기기에서는 마우스 캡처를 쓸 수 없습니다'
+        : armed ? '마우스 캡처 끄기 (Esc로도 해제)' : '마우스 캡처 켜기 — 화면을 클릭하면 잠깁니다';
+    }
+  }
+
+  /** Reflect the mouse-capture state (armed by an explicit user action). */
+  setMouseCapture({ armed, supported } = {}) {
+    if (armed !== undefined) this.mouseCapture.armed = !!armed;
+    if (supported !== undefined) this.mouseCapture.supported = !!supported;
+    this.#syncRunControls();
   }
 
   setProgress(progress) {

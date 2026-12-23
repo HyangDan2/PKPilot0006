@@ -3,7 +3,7 @@
    a WASM emulator. `window.__stub` records what the app sent to the emulator. */
 
 export const STUB_SOURCE = `
-window.__stub = { boots: [], keys: [], stops: 0, volumes: [], doubleStops: 0, bootsAt: [], log: [], canvasesAtBoot: [] };
+window.__stub = { boots: [], keys: [], stops: 0, volumes: [], doubleStops: 0, bootsAt: [], log: [], canvasesAtBoot: [], pauses: 0, resumes: 0, pausedProps: [], mouseCaptures: [], mouseMotions: [], mouseButtons: [] };
 window.Dos = function (target, options) {
   const cfg = window.__PK6_STUB__ || {};
   const state = window.__stub;
@@ -43,6 +43,8 @@ window.Dos = function (target, options) {
       state.log.push({ t: 'stop-end', url: String(options.url) });
     },
     setVolume: (value) => { state.volumes.push(value); state.lastVolume = value; },
+    setPaused: (value) => { state.pausedProps.push(value); },
+    setMouseCapture: (value) => { state.mouseCaptures.push(value); },
     exit: async () => {},
   };
 
@@ -55,7 +57,15 @@ window.Dos = function (target, options) {
         canvas.remove();
       }
       options.onEvent('emu-ready');
-      options.onEvent('ci-ready', { sendKeyEvent: (code, down) => state.keys.push([code, down]) });
+      options.onEvent('ci-ready', {
+        sendKeyEvent: (code, down) => state.keys.push([code, down]),
+        pause: () => { state.pauses += 1; },
+        resume: () => { state.resumes += 1; },
+        sendMouseMotion: (x, y) => state.mouseMotions.push(['motion', x, y]),
+        sendMouseRelativeMotion: (x, y) => state.mouseMotions.push(['relative', x, y]),
+        sendMouseButton: (button, pressed) => state.mouseButtons.push([button, pressed]),
+        sendMouseSync: () => {},
+      });
     }, cfg.ciDelay ?? 150);
   }
   return props;
