@@ -60,6 +60,22 @@ export class SessionManager {
     return this.state === 'running';
   }
 
+  /** True while the running emulator is paused by the player. */
+  get paused() {
+    return this.state === 'running' && !!(this.runtime && this.runtime.paused);
+  }
+
+  /** Pause / resume the current runtime. False when nothing can be paused. */
+  pause() {
+    if (this.state !== 'running' || !this.runtime) return false;
+    return this.runtime.pause ? this.runtime.pause() : false;
+  }
+
+  resume() {
+    if (this.state !== 'running' || !this.runtime) return false;
+    return this.runtime.resume ? this.runtime.resume() : false;
+  }
+
   get currentId() {
     return this.target ? this.target.id : null;
   }
@@ -256,6 +272,7 @@ export class SessionManager {
       boots: this.boots,
       disposals: this.disposals,
       stopping: this.stopping,
+      paused: this.paused,
       runtime: this.runtime
         ? { generation: this.runtime.generation, state: this.runtime.state, durationMs: this.runtime.durationMs }
         : null,

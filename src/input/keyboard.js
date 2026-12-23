@@ -43,6 +43,7 @@ export class KeyboardInput {
     getProfile = () => 'arrows',
     isWasdEnabled = () => true,
     isCapturing = () => true,
+    isListening = () => false,
     onActivity = () => {},
     target = typeof window !== 'undefined' ? window : null,
     doc = typeof document !== 'undefined' ? document : null,
@@ -52,6 +53,7 @@ export class KeyboardInput {
     this.getProfile = getProfile;
     this.isWasdEnabled = isWasdEnabled;
     this.isCapturing = isCapturing;
+    this.isListening = isListening;
     this.onActivity = onActivity;
     this.target = target;
     this.doc = doc;
@@ -93,9 +95,15 @@ export class KeyboardInput {
       || event.code === 'Space' || event.code === 'Enter';
   }
 
+  /** The key settings dialog is waiting to bind a key: every key is its. */
+  handingOff() {
+    try { return !!this.isListening(); } catch (_) { return false; }
+  }
+
   /** Should this event belong to the emulator instead of the page? */
   claims(event) {
     if (!event) return false;
+    if (this.handingOff()) return false;
     if (this.manager.captureBlocked) return false;
     if (!this.isCapturing()) return false;
     if (this.isEditable(event.target)) return false;
@@ -103,24 +111,37 @@ export class KeyboardInput {
     return true;
   }
 
+  /** Keep a key away from js-dos' own window listener without touching the
+   *  page default. Text fields are left alone (js-dos ignores them), and the
+   *  settings dialog's key-binding listener receives its keys untouched. */
+  swallowForEmulator(event) {
+    if (!this.isCapturing()) return;
+    if (this.handingOff()) return;
+    if (this.isEditable(event.target)) return;
+    if (typeof event.stopPropagation === 'function') event.stopPropagation();
+  }
+
   onDown(event) {
     if (!event || event.__pkpilot) return false;
     if (!this.claims(event)) {
-      // a focused field or control owns this key: keep js-dos' own listener from
-      // eating it (Space on a button would otherwise never activate it), but let
-      // the page's default action run
-      if (this.isCapturing() && !this.manager.captureBlocked
-        && (this.isEditable(event.target) || this.belongsToControl(event))) {
-        if (typeof event.stopPropagation === 'function') event.stopPropagation();
-      }
+      // A key the page owns (dialog, control) or any key while the capture gate
+      // is closed (settings, pause) must stay away from js-dos' own window
+      // listener: it would otherwise deliver the key straight to the emulator.
+      // Only stopPropagation — the page default still runs.
+      this.swallowForEmulator(event);
       return false;
     }
     const code = this.resolve(event.code);
     if (!code) return false;
     if (event.cancelable !== false) event.preventDefault();
     if (typeof event.stopPropagation === 'function') event.stopPropagation();
-    if (event.repeat) return false; // the key is already held; no re-send
-    this.manager.press(code, this.sourceIdFor(event.code));
+    // Auto-repeat is dropped only while this physical key is actually held.
+    // After a blur/tab switch that released every hold the OS may keep sending
+    // repeats for a key the player is still holding: treat that as a fresh
+    // press so the game picks the movement up again without a release first.
+    const sourceId = this.sourceIdFor(event.code);
+    if (event.repeat && this.manager.sourcesOf(code).includes(sourceId)) return false;
+    this.manager.press(code, sourceId);
     this.onActivity(code, true);
     return true;
   }
@@ -133,11 +154,7 @@ export class KeyboardInput {
     // only lift what this physical key actually holds: a keyup that belongs to
     // a text field or to another control must not be swallowed
     if (!this.manager.sourcesOf(code).includes(sourceId)) {
-      if (this.isCapturing() && !this.manager.captureBlocked
-        && (this.isEditable(event.target) || this.belongsToControl(event))
-        && typeof event.stopPropagation === 'function') {
-        event.stopPropagation();
-      }
+      this.swallowForEmulator(event);
       return false;
     }
     if (event.cancelable !== false) event.preventDefault();

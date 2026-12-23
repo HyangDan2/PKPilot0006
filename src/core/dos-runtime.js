@@ -62,6 +62,10 @@ export class DosRuntime {
     this.timers_ = new Set();
     this.waiters = new Set();
     this.volume = 1;
+    /** user pause (CommandInterface.pause/resume); reset by teardown */
+    this.isPaused = false;
+    /** js-dos mouse capture (DosProps.setMouseCapture); off unless the user arms it */
+    this.mouseCapture = false;
     /** nodes this runtime saw inside the mount — the only ones it may remove */
     this.mountNodes = [];
     /** one teardown per runtime, shared by every caller */
@@ -71,6 +75,10 @@ export class DosRuntime {
 
   get running() {
     return this.state === 'running';
+  }
+
+  get paused() {
+    return this.state === 'running' && this.isPaused;
   }
 
   get durationMs() {
@@ -254,6 +262,52 @@ export class DosRuntime {
     return this.volume;
   }
 
+  /** Pause the running emulator (CommandInterface.pause, props.setPaused fallback). */
+  pause() {
+    if (this.state !== 'running') return false;
+    if (this.isPaused) return true;
+    const ci = this.ci;
+    if (ci && typeof ci.pause === 'function') {
+      try { ci.pause(); } catch (_) { return false; }
+    } else if (this.props && typeof this.props.setPaused === 'function') {
+      try { this.props.setPaused(true); } catch (_) { return false; }
+    } else {
+      return false;
+    }
+    this.isPaused = true;
+    this.#log('pause');
+    return true;
+  }
+
+  /** Resume after pause(); the same official API in reverse. */
+  resume() {
+    if (this.state !== 'running') return false;
+    if (!this.isPaused) return true;
+    const ci = this.ci;
+    if (ci && typeof ci.resume === 'function') {
+      try { ci.resume(); } catch (_) { return false; }
+    } else if (this.props && typeof this.props.setPaused === 'function') {
+      try { this.props.setPaused(false); } catch (_) { return false; }
+    } else {
+      return false;
+    }
+    this.isPaused = false;
+    this.#log('resume');
+    return true;
+  }
+
+  /** Enable/disable js-dos' own mouse capture (DosProps.setMouseCapture).
+   *  Reports false when this js-dos build does not offer the prop. */
+  setMouseCapture(enabled) {
+    const value = !!enabled;
+    const props = this.props;
+    if (this.state !== 'running' || !props || typeof props.setMouseCapture !== 'function') return false;
+    try { props.setMouseCapture(value); } catch (_) { return false; }
+    this.mouseCapture = value;
+    this.#log('mouse-capture', { enabled: value });
+    return true;
+  }
+
   /**
    * Ordered teardown:
    *   1. state -> stopped, so late js-dos events are dropped
@@ -294,6 +348,8 @@ export class DosRuntime {
     const props = this.props;
     this.props = null;
     this.ci = null;
+    this.isPaused = false;
+    this.mouseCapture = false;
 
     if (props && typeof props.stop === 'function') {
       try {
